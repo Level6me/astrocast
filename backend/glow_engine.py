@@ -66,20 +66,20 @@ def _classify_glow(score: int, is_sunset: bool, high_c: float, mid_c: float) -> 
     kind_cn = "晚霞" if is_sunset else "朝霞"
     if score >= 85:
         return {
-            "level": "史诗火烧云",
-            "badge": f"🔥 史诗{kind_cn}",
+            "level": "火烧云高概率",
+            "badge": "🔥 火烧云",
             "tone": "danger",
             "color": "#ff375f",
-            "palette_name": "紫红绯霞 · 漫天烧云" if high_c >= 35 else "炽烈橙红 · 满天火烧云",
+            "palette_name": "紫红绯霞 · 云幕层次丰盈" if high_c >= 35 else "炽烈橙红 · 大范围火烧云",
             "sky_grad": "linear-gradient(90deg,#1d2b64,#7b2ff7,#ff375f,#ff9500,#ffd60a)",
         }
     if score >= 70:
         return {
-            "level": f"绝美{kind_cn}",
-            "badge": f"🌅 绝美{kind_cn}",
+            "level": f"优质{kind_cn}",
+            "badge": f"🌅 优质{kind_cn}",
             "tone": "warning",
             "color": "#ff6b35",
-            "palette_name": "橙红渐粉 · 层次丰盈" if mid_c >= 25 else "绯红金边 · 透亮晚霞",
+            "palette_name": "橙红渐粉 · 层次分明" if mid_c >= 25 else "绯红金边 · 通透清晰",
             "sky_grad": "linear-gradient(90deg,#2c3e75,#c84b8a,#ff6b35,#ffb347)",
         }
     if score >= 50:
@@ -93,8 +93,8 @@ def _classify_glow(score: int, is_sunset: bool, high_c: float, mid_c: float) -> 
         }
     if score >= 30:
         return {
-            "level": "平淡微霞",
-            "badge": "☁️ 微霞一般",
+            "level": "淡霞微晖",
+            "badge": "☁️ 淡霞微晖",
             "tone": "neutral",
             "color": "#8e8e93",
             "palette_name": "淡金余晖 · 云层偏少或略厚",

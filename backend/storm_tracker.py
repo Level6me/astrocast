@@ -19,10 +19,10 @@ TRACKS_PATH = DATA_DIR / "storm_tracks.json"
 CST = timezone(timedelta(hours=8))
 
 KIND_META: dict[str, dict[str, str]] = {
-    "snow": {"label": "强降雪/暴雪", "short": "降雪", "icon": "❄", "unit": "cm", "tone": "purple", "color": "#af52de", "grad": "linear-gradient(90deg,#56baff,#5856d6,#af52de)"},
-    "rain": {"label": "强降雨/暴雨", "short": "降雨", "icon": "🌧", "unit": "mm", "tone": "accent", "color": "#007aff", "grad": "linear-gradient(90deg,#30b0c7,#007aff,#5856d6)"},
-    "cold": {"label": "寒潮强降温", "short": "寒潮", "icon": "🥶", "unit": "°C", "tone": "indigo", "color": "#5856d6", "grad": "linear-gradient(90deg,#5856d6,#30b0c7)"},
-    "wind": {"label": "大风过程", "short": "大风", "icon": "💨", "unit": "m/s", "tone": "warning", "color": "#ff9500", "grad": "linear-gradient(90deg,#ff9500,#ff3b30)"},
+    "snow": {"label": "降雪过程", "short": "降雪", "icon": "❄", "unit": "cm", "tone": "purple", "color": "#af52de", "grad": "linear-gradient(90deg,#56baff,#5856d6,#af52de)"},
+    "rain": {"label": "降雨过程", "short": "降雨", "icon": "🌧", "unit": "mm", "tone": "success", "color": "#10b981", "grad": "linear-gradient(90deg,#34d399,#10b981,#059669)"},
+    "cold": {"label": "降温/寒潮", "short": "降温", "icon": "🥶", "unit": "°C", "tone": "indigo", "color": "#5856d6", "grad": "linear-gradient(90deg,#5856d6,#30b0c7)"},
+    "wind": {"label": "阵风/大风", "short": "大风", "icon": "💨", "unit": "m/s", "tone": "warning", "color": "#ff9500", "grad": "linear-gradient(90deg,#ff9500,#ff3b30)"},
 }
 
 
@@ -97,6 +97,22 @@ def _max_non_null(*vals: float | None) -> float:
 def _min_non_null(*vals: float | None) -> float:
     nums = [v for v in vals if v is not None]
     return min(nums) if nums else 0.0
+
+
+def _max_sliding_24h(slots: list[dict[str, Any]], field: str) -> float:
+    """计算过程内任意连续 24 小时（8 个 3h 槽）的最大累计值，严格对齐国标 24h 分级口径。"""
+    if not slots:
+        return 0.0
+    vals = [float(s.get(field) or 0.0) for s in slots]
+    if len(vals) <= 8:
+        return round(sum(vals), 1)
+    win = sum(vals[:8])
+    best = win
+    for i in range(8, len(vals)):
+        win += vals[i] - vals[i - 8]
+        if win > best:
+            best = win
+    return round(best, 1)
 
 
 def aggregate_3h_slots(raw_hourly: dict[str, Any]) -> list[dict[str, Any]]:
@@ -302,12 +318,18 @@ def detect_15day_events(
             consensus = "单模式报雪 · 待观察"
             consensus_tone = "warning"
 
-        if max_depth >= 12.0 or total_snow >= 15.0:
+        # 严格按中国气象局国标 GB/T 28592-2012 的「连续 24 小时降雪量」定级，避免把跨 3~4 天的累计雪量虚标成暴雪
+        max_24h_snow = _max_sliding_24h(core, "snow_cm")
+        if max_24h_snow >= 20.0:
+            sev_name, sev_level = "大暴雪过程", "critical"
+        elif max_24h_snow >= 10.0:
             sev_name, sev_level = "暴雪过程", "critical"
-        elif max_depth >= 6.0 or total_snow >= 8.0:
+        elif max_24h_snow >= 5.0 or max_depth >= 8.0:
             sev_name, sev_level = "大雪过程", "timeSensitive"
+        elif max_24h_snow >= 2.5:
+            sev_name, sev_level = "中雪过程", "active"
         else:
-            sev_name, sev_level = "中到大雪过程", "active"
+            sev_name, sev_level = "降雪过程", "active"
 
         lead_days, lead_text = days_until(core[0]["time"])
         is_ongoing = core[0]["time"] <= now_iso_prefix + ":00" <= core[-1]["time"]
@@ -315,6 +337,7 @@ def detect_15day_events(
             "kind": "snow",
             "title": f"{city['name']} · {core[0]['date'][5:]}~{core[-1]['date'][5:]} {sev_name}",
             "severity_label": sev_name,
+            "max_24h_metric": max_24h_snow,
             "level": sev_level,
             "tone": "purple",
             "city": city,
@@ -362,7 +385,16 @@ def detect_15day_events(
         gfs_agree = gfs_rain >= rain_th * 0.65
         ec_agree = ec_rain is not None and ec_rain >= rain_th * 0.65
         consensus = "双模式一致 · 高可信" if (gfs_agree and ec_agree) else "单模式报雨 · 待观察"
-        sev_name, sev_level = ("暴雨过程", "critical") if total_rain >= 70.0 else ("强降雨过程", "timeSensitive")
+        # 严格按连续 24 小时降雨量对齐国标（≥100 大暴雨 / ≥50 暴雨 / ≥25 大雨 / 其余中到大雨）
+        max_24h_rain = _max_sliding_24h(core, "precip_mm")
+        if max_24h_rain >= 100.0:
+            sev_name, sev_level = "大暴雨过程", "critical"
+        elif max_24h_rain >= 50.0:
+            sev_name, sev_level = "暴雨过程", "critical"
+        elif max_24h_rain >= 25.0:
+            sev_name, sev_level = "大雨过程", "timeSensitive"
+        else:
+            sev_name, sev_level = "中到大雨过程", "active"
         lead_days, lead_text = days_until(core[0]["time"])
         is_ongoing = core[0]["time"] <= now_iso_prefix + ":00" <= core[-1]["time"]
 
@@ -370,6 +402,7 @@ def detect_15day_events(
             "kind": "rain",
             "title": f"{city['name']} · {core[0]['date'][5:]}~{core[-1]['date'][5:]} {sev_name}",
             "severity_label": sev_name,
+            "max_24h_metric": max_24h_rain,
             "level": sev_level,
             "tone": "accent",
             "city": city,
@@ -423,11 +456,15 @@ def detect_15day_events(
             low_slot = min(cold_slots, key=lambda x: x["temp_min"])
             lead_days, lead_text = days_until(cold_slots[0]["time"])
             max_depth = round(max(x["depth_cm"] for x in cold_slots), 1)
+            # 对齐国标 GB/T 21987-2017：48h 降幅达标且过程最低温 ≤ 4°C 才称寒潮，否则称明显降温过程
+            is_cold_wave = best_drop >= 8.0 and float(low_slot["temp_min"]) <= 4.0
+            cold_sev = "寒潮降温" if is_cold_wave else "明显降温过程"
+            cold_lvl = "timeSensitive" if is_cold_wave else "active"
             events.append({
                 "kind": "cold",
-                "title": f"{city['name']} · {d0[5:]}~{d1[5:]} 寒潮降温 (-{best_drop:.0f}°C)",
-                "severity_label": "寒潮强降温",
-                "level": "timeSensitive",
+                "title": f"{city['name']} · {d0[5:]}~{d1[5:]} {cold_sev} (-{best_drop:.0f}°C)",
+                "severity_label": cold_sev,
+                "level": cold_lvl,
                 "tone": "indigo",
                 "city": city,
                 "start_time": cold_slots[0]["time"],
@@ -461,11 +498,19 @@ def detect_15day_events(
         core = future_slots[s_idx:e_idx + 1]
         peak_slot = max(core, key=lambda x: x["gust_max"])
         lead_days, lead_text = days_until(core[0]["time"])
+        peak_gust = float(peak_slot["gust_max"])
+        # 对齐蒲福风级：≥24.5 m/s (10级) 狂风 / ≥17.2 m/s (8级) 大风 / 14~17.1 m/s (7级) 强阵风
+        if peak_gust >= 24.5:
+            wind_sev, wind_lvl = "狂风大风过程", "critical"
+        elif peak_gust >= 17.2:
+            wind_sev, wind_lvl = "大风过程", "timeSensitive"
+        else:
+            wind_sev, wind_lvl = "强阵风过程", "active"
         events.append({
             "kind": "wind",
-            "title": f"{city['name']} · {core[0]['date'][5:]}~{core[-1]['date'][5:]} 大风过程 ({peak_slot['gust_max']:.0f}m/s)",
-            "severity_label": "大风过程",
-            "level": "timeSensitive" if peak_slot["gust_max"] >= 18.0 else "active",
+            "title": f"{city['name']} · {core[0]['date'][5:]}~{core[-1]['date'][5:]} {wind_sev} ({peak_gust:.0f}m/s)",
+            "severity_label": wind_sev,
+            "level": wind_lvl,
             "tone": "warning",
             "city": city,
             "start_time": core[0]["time"],
@@ -719,17 +764,17 @@ def build_city_progression_html_block(track: dict[str, Any]) -> dict[str, Any]:
                 elif d["snow"] >= 0.3:
                     top_lbl = f"<span style='height:12px;line-height:12px;font-size:9px;font-weight:700;color:#5856d6;font-family:monospace;white-space:nowrap'>{d['snow']:.0f}</span>"
                 elif d["rain"] >= 5.0:
-                    top_lbl = f"<span style='height:12px;line-height:12px;font-size:9px;font-weight:700;color:#007aff;font-family:monospace;white-space:nowrap'>{d['rain']:.0f}</span>"
+                    top_lbl = f"<span style='height:12px;line-height:12px;font-size:9px;font-weight:700;color:#10b981;font-family:monospace;white-space:nowrap'>{d['rain']:.0f}</span>"
                 else:
                     top_lbl = "<span style='height:12px;line-height:12px;font-size:9px'>&nbsp;</span>"
 
-                # 左柱：日降雪(紫蓝)或降雨(蓝)；右柱：日最深积雪(亮紫粉)
+                # 左柱：日降雪(紫蓝)或降雨(青绿)；右柱：日最深积雪(亮紫粉)
                 if d["snow"] >= 0.1:
                     h_left = max(4, int(round((d["snow"] / max_sn) * 62)))
                     bg_left = "background-image:linear-gradient(180deg,#56baff,#5856d6)"
                 elif d["rain"] >= 0.5:
                     h_left = max(4, int(round((d["rain"] / max_rn) * 62)))
-                    bg_left = "background-image:linear-gradient(180deg,#30b0c7,#007aff)"
+                    bg_left = "background-image:linear-gradient(180deg,#34d399,#10b981)"
                 else:
                     h_left = 2
                     bg_left = "background:rgba(120,120,128,0.16)"
@@ -753,7 +798,7 @@ def build_city_progression_html_block(track: dict[str, Any]) -> dict[str, Any]:
                 t_pct = max(14, min(100, int(round(((d["tmax"] - g_tmin) / t_span) * 100))))
                 date_txt = d["dd"]
                 is_hot_day = d["depth"] >= 1.0 or d["snow"] >= 1.0 or d["rain"] >= 10.0
-                date_col = "#af52de" if (d["depth"] >= 1.0 or d["snow"] >= 1.0) else ("#007aff" if d["rain"] >= 10.0 else "#8e8e93")
+                date_col = "#af52de" if (d["depth"] >= 1.0 or d["snow"] >= 1.0) else ("#10b981" if d["rain"] >= 10.0 else "#8e8e93")
 
                 col_htmls.append(
                     f"<div style='flex:1;min-width:18px;display:flex;flex-direction:column;align-items:center;gap:2px'>"
@@ -773,11 +818,11 @@ def build_city_progression_html_block(track: dict[str, Any]) -> dict[str, Any]:
                 "<span style='font-size:10px;color:#8e8e93'>"
                 "<span style='color:#5856d6;font-weight:700'>■日降雪</span> "
                 "<span style='color:#af52de;font-weight:700'>■最深雪深(cm)</span> "
-                "<span style='color:#007aff;font-weight:700'>■日降雨</span> "
+                "<span style='color:#10b981;font-weight:700'>■日降雨</span> "
                 "<span style='color:#30b0c7;font-weight:700'>■≤0°C低温</span>"
                 "</span>"
                 if has_snow_any else
-                "<span style='font-size:10px;color:#8e8e93'><span style='color:#007aff;font-weight:700'>■日降雨(mm)</span> · 下方标注日最低温与日期</span>"
+                "<span style='font-size:10px;color:#8e8e93'><span style='color:#10b981;font-weight:700'>■日降雨(mm)</span> · 下方标注日最低温与日期</span>"
             )
             daily_chart_html = (
                 f"<div style='margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid rgba(120,120,128,0.16)'>"

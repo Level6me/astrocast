@@ -432,51 +432,73 @@ def _detect_weather_alerts(wx: dict[str, Any], cfg: dict[str, Any]) -> list[dict
     cur = wx.get("current") or {}
     aqi = wx.get("aqi") or {}
 
-    # 1. 降雪检测
+    # 1. 降雪检测（按单日 24h 最大降雪对齐国标分级）
     snow_48 = sum(float(h.get("snowfall") or 0.0) for h in hourly48)
-    snow_mm_est = snow_48 * 1.0  # Open-Meteo snowfall 为 cm，约对应 1mm 水当量/cm
-    if snow_mm_est >= float(cfg.get("alert_snow_mm", 2.0)):
-        sev = "critical" if snow_mm_est >= 15.0 else "timeSensitive"
+    snow_24_max = max(
+        sum(float(h.get("snowfall") or 0.0) for h in hourly48[:24]),
+        sum(float(h.get("snowfall") or 0.0) for h in hourly48[24:48]),
+    )
+    if snow_48 >= float(cfg.get("alert_snow_mm", 2.0)):
+        if snow_24_max >= 10.0:
+            s_lbl, sev = "暴雪预警", "critical"
+        elif snow_24_max >= 5.0:
+            s_lbl, sev = "大雪预警", "timeSensitive"
+        else:
+            s_lbl, sev = "降雪提醒", "active"
         alerts.append({
             "code": "snow",
-            "title": f"降雪预警 · 48h 预计 {snow_48:.1f} cm",
-            "detail": f"未来 48 小时累计降雪量约 {snow_48:.1f} cm，当前积雪 {cur.get('snow_depth_cm', 0)} cm。",
+            "title": f"{s_lbl} · 48h 预计 {snow_48:.1f} cm",
+            "detail": f"未来 48 小时累计降雪量约 {snow_48:.1f} cm（最大 24h 约 {snow_24_max:.1f} cm），当前积雪 {cur.get('snow_depth_cm', 0)} cm。",
             "level": sev,
             "tone": "purple",
         })
 
-    # 2. 强降雨检测
+    # 2. 降雨检测（按 24h 降雨量对齐国标：≥100 大暴雨 / ≥50 暴雨 / ≥25 大雨 / 15~24.9 中雨提醒）
     rain_24 = sum(float(h.get("precip") or 0.0) for h in hourly48[:24])
     if rain_24 >= float(cfg.get("alert_rain_mm", 15.0)):
-        sev = "critical" if rain_24 >= 50.0 else "timeSensitive"
+        if rain_24 >= 100.0:
+            r_lbl, sev = "大暴雨预警", "critical"
+        elif rain_24 >= 50.0:
+            r_lbl, sev = "暴雨预警", "critical"
+        elif rain_24 >= 25.0:
+            r_lbl, sev = "大雨预警", "timeSensitive"
+        else:
+            r_lbl, sev = "中雨提醒", "active"
         alerts.append({
             "code": "rain",
-            "title": f"强降雨预警 · 24h 预计 {rain_24:.1f} mm",
-            "detail": f"未来 24 小时累计降水量达 {rain_24:.1f} mm，请注意排水与出行安全。",
+            "title": f"{r_lbl} · 24h 预计 {rain_24:.1f} mm",
+            "detail": f"未来 24 小时累计降水量达 {rain_24:.1f} mm，请注意出行与防雨。",
             "level": sev,
             "tone": "accent",
         })
 
-    # 3. 剧烈降温检测
+    # 3. 降温检测（仅当 24h 降温达标且明日最低温 ≤ 4°C 称寒潮降温，否则称明显降温提醒）
     if len(daily) >= 2 and daily[0].get("temp_max") is not None and daily[1].get("temp_max") is not None:
         drop = float(daily[0]["temp_max"]) - float(daily[1]["temp_max"])
         if drop >= float(cfg.get("alert_temp_drop_c", 8.0)):
+            next_min = daily[1].get("temp_min")
+            is_cold_wave = next_min is not None and float(next_min) <= 4.0
+            c_lbl = "寒潮降温预警" if is_cold_wave else "明显降温提醒"
             alerts.append({
                 "code": "cold",
-                "title": f"剧烈降温 · 24h 降幅 {drop:.1f}°C",
-                "detail": f"明日最高温由 {daily[0]['temp_max']}°C 骤降至 {daily[1]['temp_max']}°C，最低 {daily[1]['temp_min']}°C。",
-                "level": "timeSensitive",
+                "title": f"{c_lbl} · 24h 降幅 {drop:.1f}°C",
+                "detail": f"明日最高温由 {daily[0]['temp_max']}°C 降至 {daily[1]['temp_max']}°C，最低 {next_min}°C。",
+                "level": "timeSensitive" if is_cold_wave else "active",
                 "tone": "indigo",
             })
 
-    # 4. 大风检测
+    # 4. 大风 / 阵风检测（对齐蒲福风级：≥17.2 m/s 8级才称大风预警，12~17.1 m/s 为 6~7级阵风提醒）
     max_gust = max((float(h.get("wind_gusts") or 0.0) for h in hourly48[:24]), default=0.0)
     if max_gust >= float(cfg.get("alert_wind_ms", 12.0)):
+        if max_gust >= 17.2:
+            w_lbl, w_lvl = "大风预警", "timeSensitive"
+        else:
+            w_lbl, w_lvl = "6~7级阵风提醒", "active"
         alerts.append({
             "code": "wind",
-            "title": f"大风预警 · 24h 阵风 {max_gust:.1f} m/s",
+            "title": f"{w_lbl} · 24h 阵风 {max_gust:.1f} m/s",
             "detail": f"未来 24 小时最大阵风预计达 {max_gust:.1f} m/s。",
-            "level": "timeSensitive",
+            "level": w_lvl,
             "tone": "warning",
         })
 
