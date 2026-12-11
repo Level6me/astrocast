@@ -12,7 +12,15 @@ import httpx
 
 from .cache import TTLCache, quantize_coord
 from .config import DATA_DIR
-from .open_meteo import FORECAST_URL, describe_wmo
+from .open_meteo import FORECAST_URL
+from .weather_standards import (
+    beaufort_wind_grade,
+    classify_weather_phenomenon,
+    combine_grade_range,
+    grade_cold_wave,
+    grade_rain_24h,
+    grade_snow_24h,
+)
 
 logger = logging.getLogger("gfs.storm_tracker")
 TRACKS_PATH = DATA_DIR / "storm_tracks.json"
@@ -21,9 +29,21 @@ CST = timezone(timedelta(hours=8))
 KIND_META: dict[str, dict[str, str]] = {
     "snow": {"label": "降雪过程", "short": "降雪", "icon": "❄", "unit": "cm", "tone": "purple", "color": "#af52de", "grad": "linear-gradient(90deg,#56baff,#5856d6,#af52de)"},
     "rain": {"label": "降雨过程", "short": "降雨", "icon": "🌧", "unit": "mm", "tone": "success", "color": "#10b981", "grad": "linear-gradient(90deg,#34d399,#10b981,#059669)"},
-    "cold": {"label": "降温/寒潮", "short": "降温", "icon": "🥶", "unit": "°C", "tone": "indigo", "color": "#5856d6", "grad": "linear-gradient(90deg,#5856d6,#30b0c7)"},
-    "wind": {"label": "阵风/大风", "short": "大风", "icon": "💨", "unit": "m/s", "tone": "warning", "color": "#ff9500", "grad": "linear-gradient(90deg,#ff9500,#ff3b30)"},
+    "cold": {"label": "降温过程", "short": "降温", "icon": "🥶", "unit": "°C", "tone": "indigo", "color": "#5856d6", "grad": "linear-gradient(90deg,#5856d6,#30b0c7)"},
+    "wind": {"label": "大风过程", "short": "大风", "icon": "💨", "unit": "m/s", "tone": "warning", "color": "#ff9500", "grad": "linear-gradient(90deg,#ff9500,#ff3b30)"},
 }
+
+
+def short_consensus_tag(consensus: str | None) -> str:
+    """将双模式共识描述压缩为紧凑标签，完整区分一致 / 分歧 / 单模式。"""
+    txt = str(consensus or "")
+    if "分歧" in txt:
+        return "双模式分歧"
+    if "一致" in txt:
+        return "双模式一致"
+    if "融合" in txt:
+        return "双模式融合"
+    return "单模式观察"
 
 
 def _fmt_md_cn(iso_date: str) -> str:
@@ -141,6 +161,8 @@ def aggregate_3h_slots(raw_hourly: dict[str, Any]) -> list[dict[str, Any]]:
     e_gust = col("wind_gusts_10m", "ecmwf_ifs025")
     g_code = col("weather_code", "gfs_seamless")
     e_code = col("weather_code", "ecmwf_ifs025")
+    g_cloud = col("cloud_cover", "gfs_seamless")
+    e_cloud = col("cloud_cover", "ecmwf_ifs025")
 
     # 按 3 小时整点桶对齐分组 (00, 03, 06, 09, 12, 15, 18, 21)
     buckets: dict[str, list[int]] = {}
@@ -184,8 +206,14 @@ def aggregate_3h_slots(raw_hourly: dict[str, Any]) -> list[dict[str, Any]]:
         temps = [_avg_non_null(_safe_float(g_temp, i), _safe_float(e_temp, i)) for i in idxs]
         winds = [_avg_non_null(_safe_float(g_wind, i), _safe_float(e_wind, i)) for i in idxs]
         gusts = [_max_non_null(_safe_float(g_gust, i), _safe_float(e_gust, i)) for i in idxs]
+        cloud_vals = [
+            _avg_non_null(_safe_float(g_cloud, i), _safe_float(e_cloud, i))
+            for i in idxs
+            if _safe_float(g_cloud, i) is not None or _safe_float(e_cloud, i) is not None
+        ]
+        cloud_avg = (sum(cloud_vals) / len(cloud_vals)) if cloud_vals else None
 
-        # 选本时段最有代表性的天气码（优先强降水/雪）
+        # 收集双模式原始 WMO 码（仅作雾/冻雨/雷暴等特殊现象参考，严禁再靠 max(codes) 虚标降雪降雨等级）
         codes = []
         for i in idxs:
             gc = _safe_float(g_code, i)
@@ -195,11 +223,20 @@ def aggregate_3h_slots(raw_hourly: dict[str, Any]) -> list[dict[str, Any]]:
             if ec is not None:
                 codes.append(int(ec))
         dom_code = max(codes) if codes else 0
-        w_text, w_icon = describe_wmo(dom_code)
 
         blend_snow = round(_avg_non_null(g_snow_sum, e_snow_sum), 2)
         blend_prec = round(_avg_non_null(g_prec_sum, e_prec_sum), 2)
         blend_depth = round(_avg_non_null(g_dep_cm, e_dep_cm), 1)
+        temp_avg = round(sum(temps) / len(temps), 1) if temps else 0.0
+
+        w_text, w_icon = classify_weather_phenomenon(
+            precip_mm=blend_prec,
+            snow_cm=blend_snow,
+            temp_c=temp_avg,
+            raw_codes=codes,
+            window_hours=3,
+            cloud_pct=cloud_avg,
+        )
 
         slots.append({
             "time": bkey,
@@ -215,7 +252,7 @@ def aggregate_3h_slots(raw_hourly: dict[str, Any]) -> list[dict[str, Any]]:
             "precip_mm": blend_prec,
             "gfs_precip_mm": round(g_prec_sum, 2),
             "ec_precip_mm": round(e_prec_sum, 2) if e_prec_sum is not None else None,
-            "temp_avg": round(sum(temps) / len(temps), 1) if temps else 0.0,
+            "temp_avg": temp_avg,
             "temp_min": round(min(temps), 1) if temps else 0.0,
             "temp_max": round(max(temps), 1) if temps else 0.0,
             "wind_max": round(max(winds), 1) if winds else 0.0,
@@ -309,35 +346,58 @@ def detect_15day_events(
         min_temp = round(min(x["temp_min"] for x in seg), 1)
         max_gust = round(max(x["gust_max"] for x in seg), 1)
 
+        # 严格按中国气象局国标 GB/T 28592-2012 的「连续 24 小时降雪水当量」定级 + 双模式量级分歧检测
+        max_24h_snow = _max_sliding_24h(core, "snow_cm")
+        gfs_24h_snow = _max_sliding_24h(core, "gfs_snow_cm")
+        ec_24h_snow = _max_sliding_24h(core, "ec_snow_cm") if ec_snow is not None else None
+
         gfs_agree = gfs_snow >= snow_th * 0.65 or gfs_max_depth >= snow_th * 0.65
         ec_agree = (ec_snow is not None and ec_snow >= snow_th * 0.65) or (ec_max_depth is not None and ec_max_depth >= snow_th * 0.65)
+
+        blend_grade, blend_lvl = grade_snow_24h(max_24h_snow)
         if gfs_agree and ec_agree:
-            consensus = "双模式一致 · 高可信"
-            consensus_tone = "danger" if max_depth >= 10 or total_snow >= 12 else "purple"
+            tot_ratio = max(gfs_snow, ec_snow or 0.0) / max(0.5, min(gfs_snow, ec_snow or 0.0))
+            peak_ratio = (
+                max(gfs_24h_snow, ec_24h_snow or 0.0) / max(0.5, min(gfs_24h_snow, ec_24h_snow or 0.0))
+                if ec_24h_snow is not None else 1.0
+            )
+            if tot_ratio >= 1.8 or peak_ratio >= 1.8:
+                consensus = "双模式报雪 · 量级分歧"
+                consensus_tone = "warning"
+                g_grade, g_lvl = grade_snow_24h(gfs_24h_snow)
+                e_grade, e_lvl = grade_snow_24h(ec_24h_snow or 0.0)
+                grade_label = combine_grade_range(g_grade, e_grade, "snow")
+                # 仅当双模式 24h 峰值均至少达大雪级（≥3.5cm）且高值达暴雪级时才保留 critical，否则降为 timeSensitive/active
+                if min(gfs_24h_snow, ec_24h_snow or 0.0) >= 3.5 and max(gfs_24h_snow, ec_24h_snow or 0.0) >= 7.0:
+                    sev_level = "critical"
+                elif blend_lvl == "critical":
+                    sev_level = "timeSensitive"
+                else:
+                    sev_level = blend_lvl
+            else:
+                consensus = "双模式一致 · 高可信"
+                consensus_tone = "danger" if max_depth >= 10 or total_snow >= 12 else "purple"
+                grade_label = blend_grade
+                sev_level = blend_lvl
         else:
             consensus = "单模式报雪 · 待观察"
             consensus_tone = "warning"
+            grade_label = blend_grade
+            sev_level = "timeSensitive" if blend_lvl == "critical" else blend_lvl
 
-        # 严格按中国气象局国标 GB/T 28592-2012 的「连续 24 小时降雪量」定级，避免把跨 3~4 天的累计雪量虚标成暴雪
-        max_24h_snow = _max_sliding_24h(core, "snow_cm")
-        if max_24h_snow >= 20.0:
-            sev_name, sev_level = "大暴雪过程", "critical"
-        elif max_24h_snow >= 10.0:
-            sev_name, sev_level = "暴雪过程", "critical"
-        elif max_24h_snow >= 5.0 or max_depth >= 8.0:
-            sev_name, sev_level = "大雪过程", "timeSensitive"
-        elif max_24h_snow >= 2.5:
-            sev_name, sev_level = "中雪过程", "active"
-        else:
-            sev_name, sev_level = "降雪过程", "active"
+        # 大标题中性化为「降雪过程」，精确国标等级写入 grade_label
+        sev_name = "降雪过程"
 
         lead_days, lead_text = days_until(core[0]["time"])
         is_ongoing = core[0]["time"] <= now_iso_prefix + ":00" <= core[-1]["time"]
         events.append({
             "kind": "snow",
-            "title": f"{city['name']} · {core[0]['date'][5:]}~{core[-1]['date'][5:]} {sev_name}",
+            "title": f"{city['name']} · {core[0]['date'][5:]}~{core[-1]['date'][5:]} {sev_name}（{grade_label}）",
             "severity_label": sev_name,
+            "grade_label": grade_label,
             "max_24h_metric": max_24h_snow,
+            "gfs_24h_metric": gfs_24h_snow,
+            "ec_24h_metric": ec_24h_snow,
             "level": sev_level,
             "tone": "purple",
             "city": city,
@@ -382,27 +442,55 @@ def detect_15day_events(
         if max(total_rain, gfs_rain, ec_rain or 0.0) < rain_th and peak_slot["precip_mm"] < 15.0:
             continue
 
+        # 严格按连续 24 小时降雨量对齐国标 GB/T 28592-2012 + 双模式量级分歧检测
+        max_24h_rain = _max_sliding_24h(core, "precip_mm")
+        gfs_24h_rain = _max_sliding_24h(core, "gfs_precip_mm")
+        ec_24h_rain = _max_sliding_24h(core, "ec_precip_mm") if ec_rain is not None else None
+
         gfs_agree = gfs_rain >= rain_th * 0.65
         ec_agree = ec_rain is not None and ec_rain >= rain_th * 0.65
-        consensus = "双模式一致 · 高可信" if (gfs_agree and ec_agree) else "单模式报雨 · 待观察"
-        # 严格按连续 24 小时降雨量对齐国标（≥100 大暴雨 / ≥50 暴雨 / ≥25 大雨 / 其余中到大雨）
-        max_24h_rain = _max_sliding_24h(core, "precip_mm")
-        if max_24h_rain >= 100.0:
-            sev_name, sev_level = "大暴雨过程", "critical"
-        elif max_24h_rain >= 50.0:
-            sev_name, sev_level = "暴雨过程", "critical"
-        elif max_24h_rain >= 25.0:
-            sev_name, sev_level = "大雨过程", "timeSensitive"
+        blend_grade, blend_lvl = grade_rain_24h(max_24h_rain)
+        if gfs_agree and ec_agree:
+            tot_ratio = max(gfs_rain, ec_rain or 0.0) / max(1.0, min(gfs_rain, ec_rain or 0.0))
+            peak_ratio = (
+                max(gfs_24h_rain, ec_24h_rain or 0.0) / max(1.0, min(gfs_24h_rain, ec_24h_rain or 0.0))
+                if ec_24h_rain is not None else 1.0
+            )
+            if tot_ratio >= 1.8 or peak_ratio >= 1.8:
+                consensus = "双模式报雨 · 量级分歧"
+                consensus_tone = "warning"
+                g_grade, _ = grade_rain_24h(gfs_24h_rain)
+                e_grade, _ = grade_rain_24h(ec_24h_rain or 0.0)
+                grade_label = combine_grade_range(g_grade, e_grade, "rain")
+                if min(gfs_24h_rain, ec_24h_rain or 0.0) >= 25.0 and max(gfs_24h_rain, ec_24h_rain or 0.0) >= 50.0:
+                    sev_level = "critical"
+                elif blend_lvl == "critical":
+                    sev_level = "timeSensitive"
+                else:
+                    sev_level = blend_lvl
+            else:
+                consensus = "双模式一致 · 高可信"
+                consensus_tone = "accent"
+                grade_label = blend_grade
+                sev_level = blend_lvl
         else:
-            sev_name, sev_level = "中到大雨过程", "active"
+            consensus = "单模式报雨 · 待观察"
+            consensus_tone = "warning"
+            grade_label = blend_grade
+            sev_level = "timeSensitive" if blend_lvl == "critical" else blend_lvl
+
+        sev_name = "降雨过程"
         lead_days, lead_text = days_until(core[0]["time"])
         is_ongoing = core[0]["time"] <= now_iso_prefix + ":00" <= core[-1]["time"]
 
         events.append({
             "kind": "rain",
-            "title": f"{city['name']} · {core[0]['date'][5:]}~{core[-1]['date'][5:]} {sev_name}",
+            "title": f"{city['name']} · {core[0]['date'][5:]}~{core[-1]['date'][5:]} {sev_name}（{grade_label}）",
             "severity_label": sev_name,
+            "grade_label": grade_label,
             "max_24h_metric": max_24h_rain,
+            "gfs_24h_metric": gfs_24h_rain,
+            "ec_24h_metric": ec_24h_rain,
             "level": sev_level,
             "tone": "accent",
             "city": city,
@@ -427,7 +515,7 @@ def detect_15day_events(
             "min_temp": round(min(x["temp_min"] for x in core), 1),
             "max_gust": round(max(x["gust_max"] for x in core), 1),
             "consensus": consensus,
-            "consensus_tone": "accent" if (gfs_agree and ec_agree) else "warning",
+            "consensus_tone": consensus_tone,
             "slots_3h": core[:24],
         })
 
@@ -456,14 +544,14 @@ def detect_15day_events(
             low_slot = min(cold_slots, key=lambda x: x["temp_min"])
             lead_days, lead_text = days_until(cold_slots[0]["time"])
             max_depth = round(max(x["depth_cm"] for x in cold_slots), 1)
-            # 对齐国标 GB/T 21987-2017：48h 降幅达标且过程最低温 ≤ 4°C 才称寒潮，否则称明显降温过程
-            is_cold_wave = best_drop >= 8.0 and float(low_slot["temp_min"]) <= 4.0
-            cold_sev = "寒潮降温" if is_cold_wave else "明显降温过程"
-            cold_lvl = "timeSensitive" if is_cold_wave else "active"
+            # 严格对齐国标 GB/T 21987-2017：主标题统一中性化为「降温过程」，精确国标等级写入 grade_label
+            cold_grade, _, cold_lvl = grade_cold_wave(best_drop, low_slot["temp_min"], window_hours=48)
+            cold_sev = "降温过程"
             events.append({
                 "kind": "cold",
-                "title": f"{city['name']} · {d0[5:]}~{d1[5:]} {cold_sev} (-{best_drop:.0f}°C)",
+                "title": f"{city['name']} · {d0[5:]}~{d1[5:]} {cold_sev}（{cold_grade} -{best_drop:.0f}°C）",
                 "severity_label": cold_sev,
+                "grade_label": cold_grade,
                 "level": cold_lvl,
                 "tone": "indigo",
                 "city": city,
@@ -499,17 +587,19 @@ def detect_15day_events(
         peak_slot = max(core, key=lambda x: x["gust_max"])
         lead_days, lead_text = days_until(core[0]["time"])
         peak_gust = float(peak_slot["gust_max"])
-        # 对齐蒲福风级：≥24.5 m/s (10级) 狂风 / ≥17.2 m/s (8级) 大风 / 14~17.1 m/s (7级) 强阵风
+        # 严格对齐国标 GB/T 28591-2012 蒲福风级：主标题按是否达 8 级区分「大风过程 / 强阵风过程」，精确风级写入 grade_label
+        _, _, wind_grade = beaufort_wind_grade(peak_gust)
         if peak_gust >= 24.5:
-            wind_sev, wind_lvl = "狂风大风过程", "critical"
+            wind_sev, wind_lvl = "大风过程", "critical"
         elif peak_gust >= 17.2:
             wind_sev, wind_lvl = "大风过程", "timeSensitive"
         else:
             wind_sev, wind_lvl = "强阵风过程", "active"
         events.append({
             "kind": "wind",
-            "title": f"{city['name']} · {core[0]['date'][5:]}~{core[-1]['date'][5:]} {wind_sev} ({peak_gust:.0f}m/s)",
+            "title": f"{city['name']} · {core[0]['date'][5:]}~{core[-1]['date'][5:]} {wind_sev}（{wind_grade} {peak_gust:.0f}m/s）",
             "severity_label": wind_sev,
+            "grade_label": wind_grade,
             "level": wind_lvl,
             "tone": "warning",
             "city": city,
@@ -673,7 +763,7 @@ def build_city_progression_html_block(track: dict[str, Any]) -> dict[str, Any]:
     )
 
     # 4 列超紧凑微指标带（替代原占高 220px 的 4 张次要原生指标卡）
-    cons_short = "双模式一致" if "一致" in str(focal.get("consensus") or "") else "单模式观察"
+    cons_short = short_consensus_tag(focal.get("consensus"))
     min_t_val = overall.get("min_temp", focal.get("min_temp", "--"))
     max_g_val = overall.get("max_gust", focal.get("max_gust", "--"))
     micro_kpis = [
@@ -883,11 +973,11 @@ def build_city_progression_html_block(track: dict[str, Any]) -> dict[str, Any]:
                 )
             else:
                 top_val = (
-                    f"<span style='height:12px;line-height:12px;font-size:9px;font-weight:700;color:#007aff;font-family:monospace;white-space:nowrap'>{amt:.1f}</span>"
+                    f"<span style='height:12px;line-height:12px;font-size:9px;font-weight:700;color:#10b981;font-family:monospace;white-space:nowrap'>{amt:.1f}</span>"
                     if amt >= 0.3 else "<span style='height:12px;line-height:12px;font-size:9px'>&nbsp;</span>"
                 )
                 sub_val = ""
-                bars_3h = f"<div style='width:12px;height:{h_amt}px;border-radius:3px 3px 1px 1px;background-image:linear-gradient(180deg,#30b0c7,#007aff)'></div>"
+                bars_3h = f"<div style='width:12px;height:{h_amt}px;border-radius:3px 3px 1px 1px;background-image:linear-gradient(180deg,#34d399,#10b981)'></div>"
 
             day_mark_html = html.escape(f"{int(md[:2])}/{int(md[3:])}") if show_md else "&nbsp;"
             slot_cols.append(
@@ -909,7 +999,7 @@ def build_city_progression_html_block(track: dict[str, Any]) -> dict[str, Any]:
         )
         chart3_leg = (
             "<span style='font-size:10px;color:#8e8e93'><span style='color:#56baff;font-weight:700'>■3h降雪</span> <span style='color:#af52de;font-weight:700'>■预计雪深</span> · 可横向滑动查看全过程</span>"
-            if f_is_snow else "<span style='font-size:10px;color:#8e8e93'><span style='color:#007aff;font-weight:700'>■3h降雨</span> · 可横向滑动查看全过程</span>"
+            if f_is_snow else "<span style='font-size:10px;color:#8e8e93'><span style='color:#10b981;font-weight:700'>■3h降雨</span> · 可横向滑动查看全过程</span>"
         )
         focal_chart_html = (
             f"<div style='margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid rgba(120,120,128,0.16)'>"
@@ -1006,10 +1096,11 @@ def build_city_progression_html_block(track: dict[str, Any]) -> dict[str, Any]:
             sub_line = f"峰值 {ev['peak_slot']} ({ev['peak_slot_val']}) · 最低温 {ev['min_temp']:.1f}°C · 阵风 {ev['max_gust']:.1f}m/s"
 
         gap_mb = "margin-bottom:10px;" if s_idx < len(stages) - 1 else ""
+        grade_suffix = f" · {ev['grade_label']}" if ev.get("grade_label") else ""
         stage_blocks.append(
             f"<div style='border-left:3px solid {km['color']};padding:5px 0 5px 10px;{gap_mb}'>"
             f"<div style='display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:2px'>"
-            f"<strong style='font-size:12px;color:{km['color']}'>阶段 {ev.get('stage_no', s_idx + 1)} · {html.escape(ev.get('date_span_cn', ''))} · {html.escape(km['icon'])} {html.escape(ev['severity_label'])}</strong>"
+            f"<strong style='font-size:12px;color:{km['color']}'>阶段 {ev.get('stage_no', s_idx + 1)} · {html.escape(ev.get('date_span_cn', ''))} · {html.escape(km['icon'])} {html.escape(ev['severity_label'])}{html.escape(grade_suffix)}</strong>"
             f"<span style='font-size:10px;color:#8e8e93'>{html.escape(ev.get('consensus', ''))}</span>"
             f"</div>"
             f"<div style='font-size:11px;color:#8e8e93;margin-bottom:3px'>{html.escape(sub_line)}</div>"
@@ -1042,14 +1133,16 @@ def build_city_progression_markdown(track: dict[str, Any]) -> str:
     for idx, ev in enumerate(stages):
         km = KIND_META.get(ev["kind"], KIND_META["snow"])
         slots = ev.get("slots_3h") or []
+        g_txt = f" · {ev['grade_label']}" if ev.get("grade_label") else ""
         lines.append(
-            f"#### 阶段 {ev.get('stage_no', idx + 1)} · {ev.get('date_span_cn', '')} · {km['icon']} {ev['severity_label']}（{ev['consensus']}）"
+            f"#### 阶段 {ev.get('stage_no', idx + 1)} · {ev.get('date_span_cn', '')} · {km['icon']} {ev['severity_label']}{g_txt}（{ev['consensus']}）"
         )
         if ev["kind"] == "snow":
             ec_t = f" / EC {ev['ec_total']:.1f}cm" if ev.get("ec_total") is not None else ""
             ec_d = f" / EC {ev['ec_max_depth_cm']:.1f}cm" if ev.get("ec_max_depth_cm") is not None else ""
+            m24 = f" · 最大24h **{ev['max_24h_metric']:.1f} cm**" if ev.get("max_24h_metric") is not None else ""
             lines.append(
-                f"累计降雪 **{ev['primary_metric']:.1f} cm**（GFS {ev['gfs_total']:.1f}cm{ec_t}） · "
+                f"累计降雪 **{ev['primary_metric']:.1f} cm**（GFS {ev['gfs_total']:.1f}cm{ec_t}）{m24} · "
                 f"预计最深积雪 **{ev['max_depth_cm']:.1f} cm**（GFS {ev['gfs_max_depth_cm']:.1f}cm{ec_d} · {ev['depth_impact']}）"
             )
             lines.extend([
@@ -1238,7 +1331,7 @@ class StormTracker:
         params = {
             "latitude": q_lat,
             "longitude": q_lon,
-            "hourly": "temperature_2m,precipitation,snowfall,snow_depth,wind_speed_10m,wind_gusts_10m,weather_code",
+            "hourly": "temperature_2m,precipitation,snowfall,snow_depth,wind_speed_10m,wind_gusts_10m,weather_code,cloud_cover",
             "models": "gfs_seamless,ecmwf_ifs025",
             "forecast_days": 16,
             "timezone": "auto",
@@ -1378,7 +1471,8 @@ class StormTracker:
         lvl_rank = {"critical": 3, "timeSensitive": 2, "active": 1}
         highest_level = max((s.get("level", "active") for s in enriched_stages), key=lambda x: lvl_rank.get(x, 0))
         chain_summary = " → ".join(
-            f"{s['start_md_cn']}{KIND_META.get(s['kind'], KIND_META['snow'])['icon']}{s['severity_label'].replace('过程', '')}"
+            f"{s['start_md_cn']}{KIND_META.get(s['kind'], KIND_META['snow'])['icon']}{s['severity_label']}"
+            + (f"({s['grade_label']})" if s.get("grade_label") else "")
             for s in enriched_stages
         )
 

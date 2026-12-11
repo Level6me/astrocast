@@ -205,7 +205,8 @@ def render_15d_storm_overview_png(track: dict[str, Any]) -> bytes | None:
         k = st["kind"]
         draw.rectangle([bx0, p1_top, bx1, p1_bot], fill=stage_band_colors.get(k, (120, 120, 140, 26)))
         draw.rectangle([bx0, p2_top, bx1, p2_bot], fill=stage_band_colors.get(k, (120, 120, 140, 22)))
-        tag_txt = f"S{st.get('stage_no', 1)} {st['severity_label'].replace('过程', '')}" if _HAS_CJK else f"S{st.get('stage_no', 1)} {k.upper()}"
+        g_lbl = st.get("grade_label") or st["severity_label"].replace("过程", "")
+        tag_txt = f"S{st.get('stage_no', 1)} {st['severity_label'].replace('过程', '')}·{g_lbl}" if (_HAS_CJK and st.get("grade_label")) else (f"S{st.get('stage_no', 1)} {st['severity_label'].replace('过程', '')}" if _HAS_CJK else f"S{st.get('stage_no', 1)} {k.upper()}")
         _draw_pill(draw, min(right - 95, bx0 + 4), p1_top + 4, tag_txt, f_small, stage_pill_colors.get(k, (90, 90, 110, 200)), (255, 255, 255, 255), pad_x=6, pad_y=2)
 
     # ---------- 上图网格 + 数据 ----------
@@ -371,9 +372,10 @@ def render_focal_3h_depth_png(track: dict[str, Any]) -> bytes | None:
     is_snow = kind == "snow"
 
     if _HAS_CJK:
+        f_grade = f"（{focal['grade_label']}）" if focal.get("grade_label") else ""
         title = (
-            f"{city_name} · 阶段 {focal.get('stage_no', 1)} {focal.get('severity_label', '')} · 逐 3 小时积雪深度图表"
-            if is_snow else f"{city_name} · 阶段 {focal.get('stage_no', 1)} {focal.get('severity_label', '')} · 逐 3 小时强度图表"
+            f"{city_name} · 阶段 {focal.get('stage_no', 1)} {focal.get('severity_label', '')}{f_grade} · 逐 3 小时积雪深度图表"
+            if is_snow else f"{city_name} · 阶段 {focal.get('stage_no', 1)} {focal.get('severity_label', '')}{f_grade} · 逐 3 小时强度图表"
         )
         sub = (
             f"{focal.get('date_span_cn', '')}  |  累计 {focal.get('primary_metric', 0):.1f}cm · 最深积雪 {focal.get('max_depth_cm', 0):.1f}cm ({focal.get('depth_impact', '')}) · {focal.get('consensus', '')}"

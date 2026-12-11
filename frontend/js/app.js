@@ -1667,7 +1667,7 @@
             return;
         }
         card.style.display = '';
-        titleEl.textContent = `${sub.name} · 未来 15 天恶劣天气过程跟踪（3h 粒度）`;
+        titleEl.textContent = `${sub.name} · 未来 15 天天气过程跟踪（3h 粒度）`;
 
         if (state.subStormsLoading.has(sub.id)) {
             badgeEl.className = 'tag accent';
@@ -1680,7 +1680,7 @@
         if (!cached) {
             badgeEl.className = 'tag neutral';
             badgeEl.textContent = '未扫描';
-            bodyEl.innerHTML = '<div class="val-sub" style="padding:8px 2px;">点击右上角「重新扫描」查看未来 15 天重大降雪/暴雨/寒潮过程。</div>';
+            bodyEl.innerHTML = '<div class="val-sub" style="padding:8px 2px;">点击右上角「重新扫描」查看未来 15 天降雪/降雨/降温/大风过程。</div>';
             return;
         }
         if (cached.error) {
@@ -1694,7 +1694,7 @@
         if (!tracks.length) {
             badgeEl.className = 'tag success';
             badgeEl.textContent = '● 未来 15 天平稳';
-            bodyEl.innerHTML = '<div class="val-sub" style="padding:4px 2px;">未来 15 天（GFS + ECMWF 双模式）暂无达到阈值的重大暴雪、暴雨、寒潮或大风过程。</div>';
+            bodyEl.innerHTML = '<div class="val-sub" style="padding:4px 2px;">未来 15 天（GFS + ECMWF 双模式）暂无达到阈值的降雪、降雨、降温或大风过程。</div>';
             return;
         }
 
@@ -1735,9 +1735,10 @@
         const fPeakTxt = focal.kind === 'snow'
             ? `峰值 ${focal.peak_slot || '--'} · 预计积雪 ${Number(focal.max_depth_cm || 0).toFixed(1)} cm`
             : `峰值 ${focal.peak_slot || '--'} (${focal.peak_slot_val || '--'})`;
+        const fGradeTxt = focal.grade_label ? ` · ${focal.grade_label}` : '';
         const fBarTitle = focal.is_ongoing
-            ? `过程进行中 · 阶段 ${focal.stage_no || 1} ${focal.severity_label || ''} (${fPct}%)`
-            : `临近倒计时 · 阶段 ${focal.stage_no || 1} ${focal.severity_label || ''} (临近度 ${fPct}%)`;
+            ? `过程进行中 · 阶段 ${focal.stage_no || 1} ${focal.severity_label || ''}${fGradeTxt} (${fPct}%)`
+            : `临近倒计时 · 阶段 ${focal.stage_no || 1} ${focal.severity_label || ''}${fGradeTxt} (临近度 ${fPct}%)`;
         const fTickLeft = focal.is_ongoing ? `起：${fStartLbl}` : `今日 ${overall.today_cn || ''}`;
         const fTickMid = focal.is_ongoing
             ? `已进行 ${focal.elapsed_hours || 0}h · ${fPeakTxt}`
@@ -1814,6 +1815,7 @@
                         <div class="storm-track-title">
                             <span class="tag ${esc(ev.tone || 'purple')} mono">阶段 ${ev.stage_no || idx + 1}</span>
                             <span>${esc(ev.date_span_cn || '')} · ${km.icon} ${esc(ev.severity_label || '')}</span>
+                            ${ev.grade_label ? `<span class="tag ${esc(ev.tone || 'purple')}">${esc(ev.grade_label)}</span>` : ''}
                             <span class="tag ${esc(ev.consensus_tone || 'purple')}">${esc(ev.consensus || '双模式')}</span>
                         </div>
                         <span class="val-sub mono">${esc(ev.lead_text || '')} · 持续 ${ev.duration_hours || 0}h</span>

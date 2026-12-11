@@ -17,6 +17,12 @@ from .config import (
     GRID_PRECISION_DEG,
     WEATHER_CACHE_TTL_SECONDS,
 )
+from .weather_standards import (
+    WMO_CODES,
+    aqi_level_cma,
+    classify_weather_phenomenon,
+    describe_wmo,
+)
 
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 AIR_QUALITY_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
@@ -30,57 +36,8 @@ PRESET_CITIES: list[dict[str, Any]] = get_preset_cities()
 
 _COORD_RE = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*[,，\s]\s*(-?\d+(?:\.\d+)?)\s*$")
 
-WMO_CODES: dict[int, tuple[str, str]] = {
-    0: ("晴朗", "sun"),
-    1: ("大部晴朗", "sun"),
-    2: ("多云", "cloud-sun"),
-    3: ("阴天", "cloud"),
-    45: ("雾", "fog"),
-    48: ("冻雾", "fog"),
-    51: ("小毛毛雨", "drizzle"),
-    53: ("毛毛雨", "drizzle"),
-    55: ("浓毛毛雨", "drizzle"),
-    56: ("轻冻毛毛雨", "sleet"),
-    57: ("冻毛毛雨", "sleet"),
-    61: ("小雨", "rain"),
-    63: ("中雨", "rain"),
-    65: ("大雨", "rain-heavy"),
-    66: ("小冻雨", "sleet"),
-    67: ("大冻雨", "sleet"),
-    71: ("小雪", "snow"),
-    73: ("中雪", "snow"),
-    75: ("大雪", "snow"),
-    77: ("雪粒", "snow"),
-    80: ("小阵雨", "rain"),
-    81: ("阵雨", "rain"),
-    82: ("强阵雨", "rain-heavy"),
-    85: ("小阵雪", "snow"),
-    86: ("强阵雪", "snow"),
-    95: ("雷阵雨", "storm"),
-    96: ("雷雨伴小冰雹", "storm"),
-    99: ("强雷暴伴冰雹", "storm"),
-}
-
-
-def describe_wmo(code: int | None) -> tuple[str, str]:
-    if code is None:
-        return ("未知", "cloud")
-    return WMO_CODES.get(int(code), ("多云", "cloud"))
-
-
 def aqi_level(us_aqi: float | None) -> dict[str, str]:
-    if us_aqi is None:
-        return {"label": "未知", "tone": "neutral"}
-    v = float(us_aqi)
-    if v <= 50:
-        return {"label": "优", "tone": "success"}
-    if v <= 100:
-        return {"label": "良", "tone": "accent"}
-    if v <= 150:
-        return {"label": "轻度污染", "tone": "warning"}
-    if v <= 200:
-        return {"label": "中度污染", "tone": "warning"}
-    return {"label": "重度污染", "tone": "danger"}
+    return aqi_level_cma(us_aqi)
 
 
 def _clean_cn_query(q: str) -> str:
@@ -232,31 +189,43 @@ class OpenMeteoService:
         elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
 
         cur = fc.get("current") or {}
-        wmo_text, wmo_icon = describe_wmo(cur.get("weather_code"))
 
         hourly_raw = fc.get("hourly") or {}
         h_times = hourly_raw.get("time") or []
         hourly_list = []
         for idx in range(min(168, len(h_times))):
             code = (hourly_raw.get("weather_code") or [None] * len(h_times))[idx]
-            htext, hicon = describe_wmo(code)
+            h_temp = _pick(hourly_raw, "temperature_2m", idx)
+            h_prec = _pick(hourly_raw, "precipitation", idx)
+            h_snow = _pick(hourly_raw, "snowfall", idx)
+            h_cloud = _pick(hourly_raw, "cloud_cover", idx)
+            h_vis = _pick(hourly_raw, "visibility", idx)
+            htext, hicon = classify_weather_phenomenon(
+                precip_mm=h_prec,
+                snow_cm=h_snow,
+                temp_c=h_temp,
+                raw_codes=[code],
+                window_hours=1,
+                cloud_pct=h_cloud,
+                visibility_m=h_vis,
+            )
             sd_m = _pick(hourly_raw, "snow_depth", idx)
             hourly_list.append({
                 "time": h_times[idx],
-                "temp": _pick(hourly_raw, "temperature_2m", idx),
+                "temp": h_temp,
                 "apparent_temp": _pick(hourly_raw, "apparent_temperature", idx),
                 "humidity": _pick(hourly_raw, "relative_humidity_2m", idx),
                 "dew_point": _pick(hourly_raw, "dew_point_2m", idx),
                 "precip_prob": _pick(hourly_raw, "precipitation_probability", idx),
-                "precip": _pick(hourly_raw, "precipitation", idx),
-                "snowfall": _pick(hourly_raw, "snowfall", idx),  # cm
+                "precip": h_prec,
+                "snowfall": h_snow,  # cm
                 "snow_depth_cm": round(float(sd_m) * 100.0, 1) if sd_m is not None else 0.0,
                 "pressure": _pick(hourly_raw, "pressure_msl", idx),
-                "cloud": _pick(hourly_raw, "cloud_cover", idx),
+                "cloud": h_cloud,
                 "cloud_low": _pick(hourly_raw, "cloud_cover_low", idx),
                 "cloud_mid": _pick(hourly_raw, "cloud_cover_mid", idx),
                 "cloud_high": _pick(hourly_raw, "cloud_cover_high", idx),
-                "visibility": _pick(hourly_raw, "visibility", idx),
+                "visibility": h_vis,
                 "wind_speed": _pick(hourly_raw, "wind_speed_10m", idx),
                 "wind_dir": _pick(hourly_raw, "wind_direction_10m", idx),
                 "wind_gusts": _pick(hourly_raw, "wind_gusts_10m", idx),
@@ -266,23 +235,49 @@ class OpenMeteoService:
                 "weather_icon": hicon,
             })
 
+        wmo_text, wmo_icon = classify_weather_phenomenon(
+            precip_mm=cur.get("precipitation"),
+            snow_cm=cur.get("snowfall"),
+            temp_c=cur.get("temperature_2m"),
+            raw_codes=[cur.get("weather_code")],
+            window_hours=1,
+            cloud_pct=cur.get("cloud_cover"),
+            visibility_m=hourly_list[0]["visibility"] if hourly_list else None,
+            rain_mm=cur.get("rain"),
+        )
+
         daily_raw = fc.get("daily") or {}
         d_times = daily_raw.get("time") or []
         daily_list = []
         for idx in range(len(d_times)):
             code = (daily_raw.get("weather_code") or [None] * len(d_times))[idx]
-            dtext, dicon = describe_wmo(code)
+            d_tmax = _pick(daily_raw, "temperature_2m_max", idx)
+            d_tmin = _pick(daily_raw, "temperature_2m_min", idx)
+            d_prec = _pick(daily_raw, "precipitation_sum", idx)
+            d_snow = _pick(daily_raw, "snowfall_sum", idx)
+            d_tmid = (
+                (float(d_tmax) + float(d_tmin)) / 2.0
+                if (d_tmax is not None and d_tmin is not None)
+                else (d_tmin if d_tmin is not None else d_tmax)
+            )
+            dtext, dicon = classify_weather_phenomenon(
+                precip_mm=d_prec,
+                snow_cm=d_snow,
+                temp_c=d_tmid,
+                raw_codes=[code],
+                window_hours=24,
+            )
             daily_list.append({
                 "date": d_times[idx],
-                "temp_max": _pick(daily_raw, "temperature_2m_max", idx),
-                "temp_min": _pick(daily_raw, "temperature_2m_min", idx),
+                "temp_max": d_tmax,
+                "temp_min": d_tmin,
                 "apparent_max": _pick(daily_raw, "apparent_temperature_max", idx),
                 "apparent_min": _pick(daily_raw, "apparent_temperature_min", idx),
                 "sunrise": _pick(daily_raw, "sunrise", idx),
                 "sunset": _pick(daily_raw, "sunset", idx),
                 "uv_max": _pick(daily_raw, "uv_index_max", idx),
-                "precip_sum": _pick(daily_raw, "precipitation_sum", idx),
-                "snowfall_sum": _pick(daily_raw, "snowfall_sum", idx),  # cm
+                "precip_sum": d_prec,
+                "snowfall_sum": d_snow,  # cm
                 "precip_prob_max": _pick(daily_raw, "precipitation_probability_max", idx),
                 "wind_max": _pick(daily_raw, "wind_speed_10m_max", idx),
                 "wind_dir": _pick(daily_raw, "wind_direction_10m_dominant", idx),

@@ -20,6 +20,14 @@ from .storm_tracker import (
     StormTracker,
     build_city_progression_html_block,
     build_city_progression_markdown,
+    short_consensus_tag,
+)
+from .weather_standards import (
+    beaufort_wind_grade,
+    grade_cold_wave,
+    grade_high_temp,
+    grade_rain_24h,
+    grade_snow_24h,
 )
 
 logger = logging.getLogger("gfs.poster")
@@ -186,8 +194,19 @@ def _compute_progress_block(wx: dict[str, Any], city_name: str) -> dict[str, Any
         if float(h.get("snowfall") or 0.0) >= 0.05 or float(h.get("precip") or 0.0) >= 0.2
     ]
     if wet_indices:
-        is_snow = any(float(hourly[i].get("snowfall") or 0.0) >= 0.05 for i in wet_indices)
-        kind_lbl = "降雪" if is_snow else "降雨"
+        has_snow_wet = any(float(hourly[i].get("snowfall") or 0.0) >= 0.05 for i in wet_indices)
+        has_sleet_wet = any(str(hourly[i].get("weather_text") or "") == "雨夹雪" for i in wet_indices)
+        has_rain_wet = any(
+            float(hourly[i].get("precip") or 0.0) >= 0.2 and float(hourly[i].get("snowfall") or 0.0) < 0.05
+            for i in wet_indices
+        )
+        if has_sleet_wet or (has_snow_wet and has_rain_wet):
+            kind_lbl = "雨雪"
+        elif has_snow_wet:
+            kind_lbl = "降雪"
+        else:
+            kind_lbl = "降雨"
+        is_snow = has_snow_wet
         first_i, last_i = wet_indices[0], wet_indices[-1]
         end_hm = str(hourly[last_i].get("time") or "")[11:16] or "--:--"
         total_span = max(1, last_i - first_i + 1)
@@ -408,109 +427,165 @@ def _build_markdown_forecast_table(wx: dict[str, Any], city_name: str) -> str:
     tips: list[str] = []
     t_now = float(cur.get("temp") or 15.0)
     if t_now <= 0:
-        tips.append("严寒注意防寒防滑")
+        tips.append("气温冰点以下注意防寒防滑")
     elif t_now <= 10:
         tips.append("气温偏低建议加外套")
-    elif t_now >= 32:
-        tips.append("高温注意防暑补水")
+    elif t_now >= 35:
+        tips.append("高温天气注意防暑补水")
     if float(cur.get("snow_depth_cm") or 0) >= 0.5 or any(float(d.get("snowfall_sum") or 0) >= 0.1 for d in daily[:2]):
-        tips.append("近期有雪注意路面结冰")
+        tips.append("近期有降雪注意路面结冰")
     if float(aqi.get("us_aqi") or 0) >= 150:
         tips.append("空气污染建议佩戴口罩")
-    if float(cur.get("wind_gusts") or 0) >= 11:
-        tips.append("阵风较大注意高空防风")
+    if float(cur.get("wind_gusts") or 0) >= 10.8:
+        tips.append("阵风达6级以上注意防风")
     if tips:
         lines.extend(["", f"> **要点**：{' · '.join(tips)}"])
     return "\n".join(lines)
 
 
+def _max_sliding_hourly(hourly: list[dict[str, Any]], key: str, window: int = 24) -> float:
+    vals = [float(h.get(key) or 0.0) for h in hourly]
+    if not vals:
+        return 0.0
+    if len(vals) <= window:
+        return round(sum(vals), 1)
+    cur_s = sum(vals[:window])
+    best = cur_s
+    for i in range(window, len(vals)):
+        cur_s += vals[i] - vals[i - window]
+        if cur_s > best:
+            best = cur_s
+    return round(best, 1)
+
+
 def _detect_weather_alerts(wx: dict[str, Any], cfg: dict[str, Any]) -> list[dict[str, Any]]:
-    """根据用户配置的阈值检测未来 24-72 小时内的突变/极端天气事件。"""
+    """根据中国气象局国家标准与用户配置阈值，检测未来 24-48 小时内的天气预警/提醒事件。"""
     alerts: list[dict[str, Any]] = []
     hourly48 = (wx.get("hourly") or [])[:48]
+    hourly24 = hourly48[:24]
     daily = wx.get("daily") or []
     cur = wx.get("current") or {}
     aqi = wx.get("aqi") or {}
 
-    # 1. 降雪检测（按单日 24h 最大降雪对齐国标分级）
-    snow_48 = sum(float(h.get("snowfall") or 0.0) for h in hourly48)
-    snow_24_max = max(
-        sum(float(h.get("snowfall") or 0.0) for h in hourly48[:24]),
-        sum(float(h.get("snowfall") or 0.0) for h in hourly48[24:48]),
-    )
+    # 1. 降雪检测（严格按 GB/T 28592-2012 连续 24h 最大降雪水当量定级）
+    snow_48 = round(sum(float(h.get("snowfall") or 0.0) for h in hourly48), 1)
+    snow_24_max = _max_sliding_hourly(hourly48, "snowfall", 24)
     if snow_48 >= float(cfg.get("alert_snow_mm", 2.0)):
-        if snow_24_max >= 10.0:
-            s_lbl, sev = "暴雪预警", "critical"
-        elif snow_24_max >= 5.0:
-            s_lbl, sev = "大雪预警", "timeSensitive"
-        else:
-            s_lbl, sev = "降雪提醒", "active"
+        s_grade, s_lvl = grade_snow_24h(snow_24_max)
+        s_head = f"降雪预警（{s_grade}）" if s_lvl in ("critical", "timeSensitive") else f"降雪提醒（{s_grade}）"
         alerts.append({
             "code": "snow",
-            "title": f"{s_lbl} · 48h 预计 {snow_48:.1f} cm",
-            "detail": f"未来 48 小时累计降雪量约 {snow_48:.1f} cm（最大 24h 约 {snow_24_max:.1f} cm），当前积雪 {cur.get('snow_depth_cm', 0)} cm。",
-            "level": sev,
+            "title": f"{s_head} · 48h 预计 {snow_48:.1f} cm",
+            "detail": f"未来 48 小时累计降雪量约 {snow_48:.1f} cm（最大连续 24h 约 {snow_24_max:.1f} cm，国标等级：{s_grade}），当前积雪 {cur.get('snow_depth_cm', 0)} cm。",
+            "level": s_lvl,
             "tone": "purple",
         })
 
-    # 2. 降雨检测（按 24h 降雨量对齐国标：≥100 大暴雨 / ≥50 暴雨 / ≥25 大雨 / 15~24.9 中雨提醒）
-    rain_24 = sum(float(h.get("precip") or 0.0) for h in hourly48[:24])
+    # 2. 降雨检测（严格按 GB/T 28592-2012 24h 降雨量定级）
+    rain_24 = _max_sliding_hourly(hourly24, "precip", 24)
     if rain_24 >= float(cfg.get("alert_rain_mm", 15.0)):
-        if rain_24 >= 100.0:
-            r_lbl, sev = "大暴雨预警", "critical"
-        elif rain_24 >= 50.0:
-            r_lbl, sev = "暴雨预警", "critical"
-        elif rain_24 >= 25.0:
-            r_lbl, sev = "大雨预警", "timeSensitive"
-        else:
-            r_lbl, sev = "中雨提醒", "active"
+        r_grade, r_lvl = grade_rain_24h(rain_24)
+        r_head = f"降雨预警（{r_grade}）" if r_lvl in ("critical", "timeSensitive") else f"降雨提醒（{r_grade}）"
         alerts.append({
             "code": "rain",
-            "title": f"{r_lbl} · 24h 预计 {rain_24:.1f} mm",
-            "detail": f"未来 24 小时累计降水量达 {rain_24:.1f} mm，请注意出行与防雨。",
-            "level": sev,
+            "title": f"{r_head} · 24h 预计 {rain_24:.1f} mm",
+            "detail": f"未来 24 小时累计降水量约 {rain_24:.1f} mm（国标等级：{r_grade}），请注意出行与防雨。",
+            "level": r_lvl,
             "tone": "accent",
         })
 
-    # 3. 降温检测（仅当 24h 降温达标且明日最低温 ≤ 4°C 称寒潮降温，否则称明显降温提醒）
+    # 3. 降温 / 寒潮检测（严格按 GB/T 21987-2017：24h 降幅与次日最低温联合判定）
     if len(daily) >= 2 and daily[0].get("temp_max") is not None and daily[1].get("temp_max") is not None:
         drop = float(daily[0]["temp_max"]) - float(daily[1]["temp_max"])
         if drop >= float(cfg.get("alert_temp_drop_c", 8.0)):
             next_min = daily[1].get("temp_min")
-            is_cold_wave = next_min is not None and float(next_min) <= 4.0
-            c_lbl = "寒潮降温预警" if is_cold_wave else "明显降温提醒"
+            c_grade, is_cold_wave, c_lvl = grade_cold_wave(drop, next_min, window_hours=24)
+            c_head = f"寒潮预警（{c_grade}）" if is_cold_wave else f"降温提醒（{c_grade}）"
             alerts.append({
                 "code": "cold",
-                "title": f"{c_lbl} · 24h 降幅 {drop:.1f}°C",
-                "detail": f"明日最高温由 {daily[0]['temp_max']}°C 降至 {daily[1]['temp_max']}°C，最低 {next_min}°C。",
-                "level": "timeSensitive" if is_cold_wave else "active",
+                "title": f"{c_head} · 24h 降幅 {drop:.1f}°C",
+                "detail": f"明日最高温由 {daily[0]['temp_max']}°C 降至 {daily[1]['temp_max']}°C，最低 {next_min}°C（国标定级：{c_grade}）。",
+                "level": c_lvl,
                 "tone": "indigo",
             })
 
-    # 4. 大风 / 阵风检测（对齐蒲福风级：≥17.2 m/s 8级才称大风预警，12~17.1 m/s 为 6~7级阵风提醒）
-    max_gust = max((float(h.get("wind_gusts") or 0.0) for h in hourly48[:24]), default=0.0)
+    # 4. 大风 / 阵风检测（严格按 GB/T 28591-2012 蒲福风级）
+    max_gust = max((float(h.get("wind_gusts") or 0.0) for h in hourly24), default=0.0)
     if max_gust >= float(cfg.get("alert_wind_ms", 12.0)):
-        if max_gust >= 17.2:
-            w_lbl, w_lvl = "大风预警", "timeSensitive"
+        bf_lvl, _, bf_label = beaufort_wind_grade(max_gust)
+        if bf_lvl >= 10:
+            w_head, w_lvl = f"大风预警（{bf_label}）", "critical"
+        elif bf_lvl >= 8:
+            w_head, w_lvl = f"大风预警（{bf_label}）", "timeSensitive"
         else:
-            w_lbl, w_lvl = "6~7级阵风提醒", "active"
+            w_head, w_lvl = f"阵风提醒（{bf_label}）", "active"
         alerts.append({
             "code": "wind",
-            "title": f"{w_lbl} · 24h 阵风 {max_gust:.1f} m/s",
-            "detail": f"未来 24 小时最大阵风预计达 {max_gust:.1f} m/s。",
+            "title": f"{w_head} · 24h 阵风 {max_gust:.1f} m/s",
+            "detail": f"未来 24 小时最大阵风预计达 {max_gust:.1f} m/s（{bf_label}），请注意高空防风。",
             "level": w_lvl,
             "tone": "warning",
         })
 
-    # 5. 重度空气污染检测
-    us_aqi = float(aqi.get("us_aqi") or 0.0)
-    if us_aqi >= float(cfg.get("alert_aqi", 150)):
+    # 5. 其他特殊天气状态检测：冻雨 / 强对流冰雹 / 浓雾冻雾 / 高温
+    h24_texts = [str(h.get("weather_text") or "") for h in hourly24]
+    if "冻雨" in h24_texts:
         alerts.append({
-            "code": "aqi",
-            "title": f"空气污染预警 · US AQI {int(round(us_aqi))} ({aqi.get('level', '')})",
-            "detail": f"PM2.5 浓度 {aqi.get('pm2_5', '--')} μg/m³，建议减少户外剧烈运动。",
+            "code": "freezing_rain",
+            "title": "冻雨预警 · 谨防道路与电力覆冰",
+            "detail": "未来 24 小时存在冻雨过程，路面与电线极易结冰，请特别注意交通安全。",
+            "level": "critical",
+            "tone": "danger",
+        })
+    hail_hit = next((t for t in h24_texts if "冰雹" in t), None)
+    if hail_hit:
+        alerts.append({
+            "code": "hail",
+            "title": f"强对流预警（{hail_hit}）",
+            "detail": f"未来 24 小时预计出现{hail_hit}等强对流天气，请注意躲避雷电与冰雹。",
             "level": "timeSensitive",
             "tone": "danger",
+        })
+    fog_rank = ["特强浓雾", "强浓冻雾", "强浓雾", "浓雾", "冻雾"]
+    fog_hit = next((lbl for lbl in fog_rank if lbl in h24_texts), None)
+    if fog_hit:
+        fog_lvl = "timeSensitive" if fog_hit in ("特强浓雾", "强浓冻雾", "强浓雾") else "active"
+        fog_head = f"大雾预警（{fog_hit}）" if fog_lvl == "timeSensitive" else f"大雾提醒（{fog_hit}）"
+        alerts.append({
+            "code": "fog",
+            "title": f"{fog_head} · 注意低能见度",
+            "detail": f"未来 24 小时预计出现{fog_hit}，能见度显著降低，驾车请注意减速慢行。",
+            "level": fog_lvl,
+            "tone": "warning",
+        })
+
+    near_tmax_vals = [float(d["temp_max"]) for d in daily[:2] if d.get("temp_max") is not None]
+    if near_tmax_vals:
+        peak_t = max(near_tmax_vals)
+        ht = grade_high_temp(peak_t)
+        if ht is not None:
+            ht_grade, ht_lvl = ht
+            ht_head = f"高温预警（{ht_grade}）" if ht_lvl in ("critical", "timeSensitive") else f"高温提醒（{ht_grade}）"
+            alerts.append({
+                "code": "heat",
+                "title": f"{ht_head} · 最高 {peak_t:.1f}°C",
+                "detail": f"今明最高气温预计达 {peak_t:.1f}°C（国标等级：{ht_grade}），请注意防暑降温。",
+                "level": ht_lvl,
+                "tone": "danger" if ht_lvl == "critical" else "warning",
+            })
+
+    # 6. 空气污染检测（对齐 6 级空气质量等级）
+    us_aqi = float(aqi.get("us_aqi") or 0.0)
+    if us_aqi >= float(cfg.get("alert_aqi", 150)):
+        aqi_lbl = str(aqi.get("level") or "")
+        aqi_lvl = "timeSensitive" if us_aqi > 200 else "active"
+        aqi_head = "空气污染预警" if us_aqi > 200 else "空气污染提醒"
+        alerts.append({
+            "code": "aqi",
+            "title": f"{aqi_head} · US AQI {int(round(us_aqi))} ({aqi_lbl})",
+            "detail": f"当前空气质量为{aqi_lbl}，PM2.5 浓度 {aqi.get('pm2_5', '--')} μg/m³，建议减少户外剧烈运动。",
+            "level": aqi_lvl,
+            "tone": "danger" if us_aqi > 200 else "warning",
         })
 
     return alerts
@@ -905,11 +980,17 @@ class PosterBridge:
             return {"ok": True, "triggered": 0, "city": city["name"], "detail": "今日相同告警已去重"}
 
         top = alerts[0]
-        level = "critical" if any(a["level"] == "critical" for a in alerts) else "timeSensitive"
+        if any(a["level"] == "critical" for a in alerts):
+            level = "critical"
+        elif any(a["level"] == "timeSensitive" for a in alerts):
+            level = "timeSensitive"
+        else:
+            level = "active"
+        alert_kind_cn = "天气预警" if level in ("critical", "timeSensitive") else "天气提醒"
         metrics_items, history = _build_metrics_and_history(wx)
         timeline_items = _build_key_timeline(wx)
 
-        md_alert = "### 触发预警项\n\n" + "\n".join(f"- **{a['title']}**：{a['detail']}" for a in alerts)
+        md_alert = f"### 触发{alert_kind_cn}项\n\n" + "\n".join(f"- **{a['title']}**：{a['detail']}" for a in alerts)
 
         async with httpx.AsyncClient(timeout=httpx.Timeout(18.0, connect=8.0)) as client:
             await self._ensure_root_channel_icon(client)
@@ -931,9 +1012,9 @@ class PosterBridge:
                 "channel_color": ch_alert_color,
                 "thread": f"{city['name']}预警",
                 "title": f"⚠ {city['name']} · {top['title']}",
-                "subtitle": f"共 {len(alerts)} 项天气预警 · 24h 有效",
+                "subtitle": f"共 {len(alerts)} 项{alert_kind_cn} · 24h 有效",
                 "summary": top["detail"][:260],
-                "tags": ["天气预警", city["name"]] + [a["code"] for a in alerts],
+                "tags": [alert_kind_cn, city["name"]] + [a["code"] for a in alerts],
                 "tone": top["tone"],
                 "level": level,
                 "ttl": 86400,
@@ -1044,8 +1125,8 @@ class PosterBridge:
         layer_map = {
             "snow": [("acc_snow", f"{name}周边 · GFS 72h 累计降雪落区 (mm)"), ("snow", f"{name}周边 · GFS 地面雪深分布 (cm)")],
             "rain": [("acc_precip", f"{name}周边 · GFS 72h 累计降水落区 (mm)"), ("temp", f"{name}周边 · GFS 2m 气温分布 (°C)")],
-            "cold": [("temp", f"{name}周边 · GFS 2m 寒潮气温分布 (°C)"), ("wind", f"{name}周边 · GFS 10m 风速分布 (m/s)")],
-            "wind": [("wind", f"{name}周边 · GFS 10m 大风分布 (m/s)"), ("pressure", f"{name}周边 · GFS 海平面气压 (hPa)")],
+            "cold": [("temp", f"{name}周边 · GFS 2m 降温气温分布 (°C)"), ("wind", f"{name}周边 · GFS 10m 风速分布 (m/s)")],
+            "wind": [("wind", f"{name}周边 · GFS 10m 风速分布 (m/s)"), ("pressure", f"{name}周边 · GFS 海平面气压 (hPa)")],
         }
         gallery_items: list[dict[str, str]] = []
         for layer, caption in layer_map.get(kind, [("temp", f"{name}周边 · GFS 2m 气温 (°C)")]):
@@ -1098,7 +1179,7 @@ class PosterBridge:
         max_gust = overall.get("max_gust", focal.get("max_gust", "--"))
 
         # 方案 A：原生 metrics 精简为「1 行 2 大卡」（直接省掉 2 行 ~220px，让首屏直接露出 15 天进程轴与柱状图）
-        cons_short = "双模式一致" if "一致" in str(focal.get("consensus") or "") else "单模式待观察"
+        cons_short = short_consensus_tag(focal.get("consensus"))
         gfs_tot_s = f"{float(focal.get('gfs_total') or 0.0):.1f}"
         ec_tot_s = f"/{float(focal['ec_total']):.1f}" if focal.get("ec_total") is not None else ""
         if has_snow:
@@ -1146,7 +1227,7 @@ class PosterBridge:
 
         # 原生 Poster progress 块（直达 iOS Widget & 灵动岛）：明确标注进度含义与具体日期（几月几号）
         if closing:
-            prog_label = f"{city_name} · 15天恶劣天气进程已结束 ({today_cn})"
+            prog_label = f"{city_name} · 15天天气过程追踪已结束 ({today_cn})"
             prog_pct = 100
             prog_status = f"截至{today_cn} · 已归档清理"
             prog_tone = "success"
@@ -1203,10 +1284,12 @@ class PosterBridge:
 
         now_hm = datetime.now(CST).strftime("%m-%d %H:%M")
         state_badge = "已归档" if closing else ("进行中" if status == "ongoing" else f"{stage_count}阶段追踪中")
+        stage_kinds = {str(st.get("kind") or kind) for st in stages} if stages else {kind}
+        proc_headline = str(focal.get("severity_label") or kmeta["label"]) if len(stage_kinds) == 1 else "天气过程"
         title_str = (
-            f"✓ {city_name} · 未来 15 天恶劣天气追踪（已归档）"
+            f"✓ {city_name} · 未来 15 天{proc_headline}追踪（已归档）"
             if closing
-            else f"{kmeta['icon']} {city_name} · 未来 15 天恶劣天气追踪（{win_start_cn}~{win_end_cn}）"
+            else f"{kmeta['icon']} {city_name} · 未来 15 天{proc_headline}追踪（{win_start_cn}~{win_end_cn}）"
         )
         summary_str = (
             f"{chain_summary} · 最深积雪预计 {max_depth:.1f}cm（{overall.get('depth_impact') or focal.get('depth_impact', '')}）"
@@ -1217,6 +1300,11 @@ class PosterBridge:
         highest_lvl = str(overall.get("highest_level") or focal.get("level") or "timeSensitive")
         level = "passive" if (closing or not notify) else highest_lvl
         tags = ["15天追踪", city_name, state_badge]
+        focal_grade = str(focal.get("grade_label") or "").strip()
+        if focal_grade:
+            tags.append(focal_grade)
+        if cons_short:
+            tags.append(cons_short)
         if has_snow and max_depth >= 1.0:
             tags.append(f"积雪{max_depth:.1f}cm")
 
