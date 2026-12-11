@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="auto" data-aui-hash>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>GFS Weather · 混合气象视界</title>
+    <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+    <script>try{var t=localStorage.getItem('aui_theme_mode');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}</script>
+    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+    <link rel="stylesheet" href="/css/aui.bundle.css">
+    <link rel="stylesheet" href="/css/weather.css?v=11">
+</head>
+<body class="mode-map">
+
+<!-- Top Toast Notification Container -->
+<div class="toast-container" id="toast-container" role="status" aria-live="polite"></div>
+
+<!-- ==================== PAGE 1: FULLSCREEN INTERACTIVE GFS MAP ==================== -->
+<section id="p-map" class="page map-page active" aria-label="全球气象地图">
+    <div id="weather-map"></div>
+    <canvas id="wind-canvas" aria-hidden="true"></canvas>
+    <canvas id="labels-canvas" aria-hidden="true"></canvas>
+
+    <!-- Floating Top Controls: Row 1 (Search + Theme at Top-Right), Row 2 (Scrollable Layer Bar) -->
+    <div class="map-top-bar">
+        <div class="map-top-row1">
+            <div class="wx-search-wrap">
+                <div class="wx-search-pill wx-glass">
+                    <svg class="aui-icon sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg>
+                    <input type="text" id="map-search-input" placeholder="搜任意城市 / 区县 / 经纬度..." autocomplete="off">
+                    <button type="button" class="wx-search-clear" id="map-search-clear" aria-label="清空">✕</button>
+                    <button class="kbd" type="button" data-aui-cmd title="命令面板 (⌘K)" style="cursor:pointer;border:none;">⌘K</button>
+                </div>
+                <div class="wx-search-dropdown wx-glass" id="map-search-dropdown" role="listbox"></div>
+            </div>
+
+            <button class="pill-btn wx-glass wx-theme-top-btn" onclick="cycleTheme()" title="切换主题" aria-label="切换主题">
+                <span id="theme-icon">🌓</span>
+                <span id="theme-label" class="pill-text">自动</span>
+            </button>
+        </div>
+
+        <div class="wx-layer-bar wx-glass">
+            <div class="segmented-control" id="layer-segmented" role="tablist" aria-label="气象图层">
+                <button class="segment-btn active" data-layer="acc_snow" role="tab" aria-selected="true">累计降雪</button>
+                <button class="segment-btn" data-layer="acc_precip" role="tab" aria-selected="false">累计降水</button>
+                <button class="segment-btn" data-layer="temp" role="tab" aria-selected="false">气温</button>
+                <button class="segment-btn" data-layer="wind" role="tab" aria-selected="false">风速</button>
+                <button class="segment-btn" data-layer="snow" role="tab" aria-selected="false">积雪</button>
+                <button class="segment-btn" data-layer="pressure" role="tab" aria-selected="false">气压</button>
+            </div>
+            <div class="wx-layer-toggles">
+                <button class="pill-btn accent" id="btn-toggle-contour" title="切换 Meteologix 离散分级等值线 / 平滑热力图">等值线</button>
+                <button class="pill-btn accent" id="btn-toggle-cnlabels" title="开关高清晰中文县级地名注记">县名</button>
+                <button class="pill-btn accent" id="btn-toggle-particles" title="开关 10m 动态风场粒子">风流线</button>
+                <button class="pill-btn accent" id="btn-toggle-labels" title="开关极值与数值标牌">极值</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bottom-Right Floating GPS Locate Button -->
+    <button class="wx-locate-fab wx-glass" id="btn-locate-me" title="定位当前位置" aria-label="定位当前位置">
+        <svg class="aui-icon" viewBox="0 0 24 24"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>
+    </button>
+
+    <!-- Real-time Cursor GFS Grid Probe (Desktop Hover) -->
+    <div class="wx-probe-pill wx-glass" id="wx-probe-pill" aria-hidden="true">
+        <div class="wx-probe-coords" id="probe-coords">GFS · --, --</div>
+        <div class="wx-probe-grid">
+            <div class="wx-probe-item">
+                <span class="wx-probe-label">2m 气温</span>
+                <span class="wx-probe-val" id="probe-temp">--</span>
+            </div>
+            <div class="wx-probe-item">
+                <span class="wx-probe-label">10m 风速</span>
+                <span class="wx-probe-val" id="probe-wind">--</span>
+            </div>
+            <div class="wx-probe-item">
+                <span class="wx-probe-label">海平面气压</span>
+                <span class="wx-probe-val" id="probe-press">--</span>
+            </div>
+            <div class="wx-probe-item">
+                <span class="wx-probe-label">累计降水</span>
+                <span class="wx-probe-val" id="probe-precip">--</span>
+            </div>
+            <div class="wx-probe-item">
+                <span class="wx-probe-label">累计降雪</span>
+                <span class="wx-probe-val" id="probe-snowrate">--</span>
+            </div>
+            <div class="wx-probe-item">
+                <span class="wx-probe-label">积雪深度</span>
+                <span class="wx-probe-val" id="probe-snod">--</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Swipeable Bottom Sheet Drawer: Point Weather Card + Forecast Timeline & Legend -->
+    <div class="wx-bottom-drawer" id="wx-bottom-drawer" data-state="open">
+        <div class="wx-drawer-handle wx-glass" id="wx-drawer-handle" role="button" tabindex="0" aria-label="上拉展开或下拉隐藏底部面板">
+            <span class="wx-drawer-grabber" aria-hidden="true"></span>
+            <div class="wx-drawer-peek" id="wx-drawer-peek">
+                <span id="drawer-peek-city">北京</span>
+                <span class="mono" id="drawer-peek-temp">--°</span>
+                <span class="mono" id="drawer-peek-time" style="color:var(--text-sec);">+72h</span>
+                <span class="wx-drawer-chevron" id="drawer-chevron">⌄</span>
+            </div>
+        </div>
+
+        <div class="wx-drawer-content" id="wx-drawer-content">
+            <!-- Point Weather Card -->
+            <aside class="wx-point-card wx-glass collapsed" id="wx-point-card" aria-label="点位实况">
+                <div class="wx-point-head">
+                    <div>
+                        <div class="wx-point-title" id="card-city-name">北京</div>
+                        <div class="wx-point-meta">
+                            <span class="copy-chip mono" id="card-coords" data-aui-copy="39.90, 116.41">39.90°, 116.41°</span>
+                            <span class="tag neutral" id="card-cache-tag">--</span>
+                        </div>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;">
+                        <span class="mono" id="card-temp-mini" style="font-size:20px;font-weight:800;font-variant-numeric:tabular-nums;">--°</span>
+                        <button class="icon-btn" id="btn-collapse-card" title="展开/收起详细实况" aria-label="展开详细实况">
+                            <svg class="aui-icon sm" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="wx-point-body">
+                    <div class="wx-hero-row">
+                        <div class="wx-hero-temp" id="card-temp">--°</div>
+                        <div class="wx-hero-cond">
+                            <div class="wx-hero-text" id="card-cond">--</div>
+                            <div class="wx-hero-hi-lo" id="card-hilo">体感 --° · -- / --</div>
+                        </div>
+                    </div>
+
+                    <div class="wx-mini-grid">
+                        <div class="wx-mini-cell">
+                            <div class="wx-mini-k">10m 风场</div>
+                            <div class="wx-mini-v" id="card-wind">--</div>
+                        </div>
+                        <div class="wx-mini-cell">
+                            <div class="wx-mini-k">降水 / 积雪</div>
+                            <div class="wx-mini-v" id="card-precip-snow">--</div>
+                        </div>
+                        <div class="wx-mini-cell">
+                            <div class="wx-mini-k">海平面气压</div>
+                            <div class="wx-mini-v" id="card-pressure">-- hPa</div>
+                        </div>
+                        <div class="wx-mini-cell">
+                            <div class="wx-mini-k">空气质量</div>
+                            <div class="wx-mini-v" id="card-aqi">--</div>
+                        </div>
+                    </div>
+
+                    <div class="wx-spark-wrap">
+                        <div class="wx-spark-head">
+                            <span>未来 24 小时气温</span>
+                            <span class="mono" id="card-spark-range">--</span>
+                        </div>
+                        <canvas id="mini-spark-canvas"></canvas>
+                    </div>
+
+                    <div class="wx-point-foot">
+                        <span class="val-sub mono" id="card-updated">--</span>
+                        <div style="display:flex;gap:6px;align-items:center;">
+                            <button type="button" class="pill-btn" id="btn-card-sub" title="订阅当前城市" style="height:30px;padding:0 10px;font-size:12px;">☆ 订阅</button>
+                            <button class="pill-btn accent" onclick="switchPage('p-forecast', '城市实况')" style="height:30px;padding:0 12px;font-size:12px;">
+                                <span>详情</span>
+                                <span>›</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </aside>
+
+            <!-- GFS Forecast Timeline + Discrete Color Legend -->
+            <div class="wx-timeline-dock wx-glass" id="wx-timeline-dock">
+                <div class="wx-timeline-row">
+                    <button class="wx-play-btn" id="btn-timeline-play" title="播放/暂停 72h 预报" aria-label="播放预报时间轴">
+                        <svg class="aui-icon sm" id="icon-play" viewBox="0 0 24 24" style="fill:currentColor;stroke:none;"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                    </button>
+                    <div class="wx-time-label" id="timeline-label">+00h · 实况</div>
+                    <div class="wx-range-wrap">
+                        <input type="range" class="wx-slider" id="timeline-slider" min="0" max="0" value="0" step="1" aria-label="预报时次">
+                        <div class="wx-ticks" id="timeline-ticks"></div>
+                    </div>
+                </div>
+                <div class="wx-legend-row">
+                    <span class="wx-legend-name" id="legend-name">累计降雪 (mm)</span>
+                    <div class="wx-legend-steps" id="legend-steps"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- ==================== CONTAINER FOR STANDARD AUI CONSOLE PAGES ==================== -->
+<div class="container app-shell-container">
+    <header class="header">
+        <div class="header-left">
+            <div class="date-badge">
+                <span class="status-dot"></span>
+                <span id="header-badge-text">GFS HYBRID · LIVE</span>
+            </div>
+            <h1 class="title" id="page-title">城市实况</h1>
+        </div>
+        <div class="header-actions">
+            <button class="pill-btn" data-aui-cmd title="快捷命令面板 (⌘K)" aria-label="快捷命令面板">
+                <svg class="aui-icon sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg>
+                <span class="pill-text">快捷跳转</span>
+                <span class="kbd">⌘K</span>
+            </button>
+            <button class="pill-btn" onclick="cycleTheme()" title="切换主题" aria-label="切换主题">
+                <span class="theme-icon-mirror">🌓</span>
+                <span class="pill-text theme-label-mirror">自动</span>
+            </button>
+            <button class="pill-btn accent" id="btn-refresh-point" title="刷新当前点位" aria-label="刷新数据">
+                <svg class="aui-icon sm" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                <span class="pill-text">刷新</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- ==================== PAGE 2: FORECAST & AQI DETAIL ==================== -->
+    <main id="p-forecast" class="page">
+        <!-- Sticky City Search & Quick Switcher -->
+        <div class="sticky-toolbar">
+            <div class="wx-forecast-toolbar">
+                <div class="wx-search-wrap wx-search-full">
+                    <div class="wx-search-pill solid">
+                        <svg class="aui-icon sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg>
+                        <input type="text" id="forecast-search-input" placeholder="搜全球任意城市、区县、乡镇或经纬度（回车确认）..." autocomplete="off">
+                        <button type="button" class="wx-search-clear" id="forecast-search-clear" aria-label="清空">✕</button>
+                    </div>
+                    <div class="wx-search-dropdown wx-glass" id="forecast-search-dropdown" role="listbox"></div>
+                </div>
+                <div class="wx-city-strip" id="preset-city-strip"></div>
+                <button type="button" class="pill-btn" id="btn-forecast-sub" title="订阅当前城市" style="flex-shrink:0;">☆ 订阅当前城市</button>
+            </div>
+        </div>
+
+        <div class="grid-4">
+            <div class="card">
+                <div class="val-sub" style="color: var(--accent);" id="kpi-loc-label">● 实时气温</div>
+                <div class="val-big" style="color: var(--accent);" id="kpi-temp">--°</div>
+                <div class="val-sub" id="kpi-temp-sub">体感 --° · 露点 --°</div>
+            </div>
+            <div class="card">
+                <div class="val-sub" style="color: var(--teal);">● 10m 风场</div>
+                <div class="val-big" style="color: var(--teal);" id="kpi-wind">--</div>
+                <div class="val-sub" id="kpi-wind-sub">阵风 -- · 风向 --</div>
+            </div>
+            <div class="card">
+                <div class="val-sub" style="color: var(--indigo);">● 降水与降雪</div>
+                <div class="val-big" style="color: var(--indigo);" id="kpi-snow">--</div>
+                <div class="val-sub" id="kpi-snow-sub">积雪 -- cm · 海压 -- hPa</div>
+            </div>
+            <div class="card">
+                <div class="val-sub" id="kpi-aqi-head">● 空气质量</div>
+                <div class="val-big" id="kpi-aqi">--</div>
+                <div class="val-sub" id="kpi-aqi-sub">PM2.5 -- · 湿度 --%</div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header">
+                <div class="card-title">48 小时逐时演变</div>
+                <div class="segmented-control" id="hourly-metric-seg">
+                    <button class="segment-btn active" data-metric="temp">气温</button>
+                    <button class="segment-btn" data-metric="precip">降水</button>
+                    <button class="segment-btn" data-metric="snow">降雪</button>
+                    <button class="segment-btn" data-metric="wind">风速</button>
+                    <button class="segment-btn" data-metric="pressure">气压</button>
+                </div>
+            </div>
+            <div class="wx-chart-box">
+                <canvas id="hourly-chart-canvas"></canvas>
+            </div>
+        </div>
+
+        <div class="card" id="forecast-glow-card">
+            <div class="card-header">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <div class="card-title">🌅 朝霞 · 晚霞（火烧云）物理预报</div>
+                    <span class="tag neutral mono" id="glow-az-tag">光路计算中…</span>
+                </div>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                    <div class="segmented-control" id="glow-focus-seg">
+                        <button type="button" class="segment-btn active" data-glow-focus="sunset">今日晚霞</button>
+                        <button type="button" class="segment-btn" data-glow-focus="sunrise">今日朝霞</button>
+                    </div>
+                    <button type="button" class="pill-btn accent" id="btn-glow-push">推送朝晚霞卡</button>
+                </div>
+            </div>
+            <div id="forecast-glow-body">
+                <div class="val-sub" style="padding:6px 2px;">正在沿太阳方位角采样本地及上游 140/240km 云层光路…</div>
+            </div>
+        </div>
+
+        <div class="grid-2">
+            <div class="card">
+                <div class="card-header">
+                    <div class="card-title">16 天趋势预报</div>
+                    <span class="tag accent" id="daily-tz-tag">--</span>
+                </div>
+                <div class="wx-daily-list" id="daily-forecast-list"></div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <div class="card-title">大气环境、积雪与辐射</div>
+                    <span class="tag neutral" id="aqi-badge-tag">US AQI</span>
+                </div>
+                <div class="grid-2" id="aqi-detail-grid" style="margin-bottom: 0;"></div>
+            </div>
+        </div>
+
+        <div class="bottom-spacer"></div>
+    </main>
+
+    <!-- ==================== PAGE 3: SUBSCRIPTIONS (MULTI-DAY FULL-HOURLY LIST) ==================== -->
+    <section id="p-subs" class="page">
+        <div class="sticky-toolbar">
+            <div class="wx-forecast-toolbar">
+                <div class="wx-search-wrap wx-search-full">
+                    <div class="wx-search-pill solid">
+                        <svg class="aui-icon sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg>
+                        <input type="text" id="sub-search-input" placeholder="搜全球任意城市、区县、乡镇或经纬度回车一键订阅..." autocomplete="off">
+                        <button type="button" class="wx-search-clear" id="sub-search-clear" aria-label="清空">✕</button>
+                    </div>
+                    <div class="wx-search-dropdown wx-glass" id="sub-search-dropdown" role="listbox"></div>
+                </div>
+                <div class="wx-sub-pills" id="sub-city-pills"></div>
+            </div>
+        </div>
+
+        <!-- Empty State when no city subscribed -->
+        <div class="card" id="sub-empty-card" style="display:none;">
+            <div class="empty-state">
+                <div class="empty-state-title">尚未订阅任何城市</div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:12px;">
+                    <button type="button" class="pill-btn accent" id="btn-sub-quick-current">订阅当前城市</button>
+                    <button type="button" class="pill-btn" data-quick-sub="北京,39.9042,116.4074,北京市,中国">+ 北京</button>
+                    <button type="button" class="pill-btn" data-quick-sub="上海,31.2304,121.4737,上海市,中国">+ 上海</button>
+                    <button type="button" class="pill-btn" data-quick-sub="哈尔滨,45.8038,126.5349,黑龙江省,中国">+ 哈尔滨</button>
+                    <button type="button" class="pill-btn" data-quick-sub="东京,35.6762,139.6503,东京都,日本">+ 东京</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Active Subscribed Cities Summary Cards -->
+        <div class="grid-4" id="sub-summary-grid" style="display:none;"></div>
+
+        <!-- 15-Day Severe Weather Tracker Card (Dual-Model GFS + ECMWF, 3h Snow Depth Breakdown) -->
+        <div class="card" id="sub-storms-card" style="display:none;">
+            <div class="card-header">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <div class="card-title" id="sub-storms-title">未来 15 天恶劣天气过程跟踪（3h 粒度）</div>
+                    <span class="tag neutral" id="sub-storms-badge">待扫描</span>
+                </div>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                    <button type="button" class="pill-btn" id="btn-sub-storms-scan">重新扫描</button>
+                    <button type="button" class="pill-btn accent" id="btn-sub-storms-push">推跟踪实时卡</button>
+                </div>
+            </div>
+            <div id="sub-storms-body"></div>
+        </div>
+
+        <!-- Multi-Day Full-Time-Slot Weather Data Table -->
+        <div class="card card-flush" id="sub-table-card" style="display:none;">
+            <div class="sub-card-head">
+                <div class="sub-head-top">
+                    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                        <h2 class="card-title" id="sub-active-title">--</h2>
+                        <span class="tag accent mono" id="sub-active-coord">--</span>
+                        <span class="tag neutral" id="sub-row-count">0 条时段</span>
+                    </div>
+                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                        <button type="button" class="pill-btn accent" id="btn-sub-push-poster">推送至 Poster</button>
+                        <button type="button" class="pill-btn" id="btn-sub-locate-map">在地图查看</button>
+                        <button type="button" class="pill-btn" id="btn-sub-refresh">刷新数据</button>
+                        <button type="button" class="pill-btn" id="btn-sub-remove-active" style="color:var(--danger);">取消订阅</button>
+                    </div>
+                </div>
+
+                <!-- Date Filter Strip (All 7 Days / Specific Date) -->
+                <div class="wx-sub-day-strip" id="sub-day-pills"></div>
+
+                <!-- Step & Weather Condition Filters -->
+                <div class="sub-filter-bar">
+                    <div class="segmented-control" id="sub-step-seg">
+                        <button type="button" class="segment-btn active" data-step="1">逐 1 小时</button>
+                        <button type="button" class="segment-btn" data-step="3">逐 3 小时</button>
+                    </div>
+                    <div class="segmented-control" id="sub-cond-seg">
+                        <button type="button" class="segment-btn active" data-cond="all">全部时段</button>
+                        <button type="button" class="segment-btn" data-cond="precip">有降水</button>
+                        <button type="button" class="segment-btn" data-cond="snow">有降雪</button>
+                        <button type="button" class="segment-btn" data-cond="wind">大风 ≥8m/s</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="table-wrap sub-table-scroll">
+                <table class="sub-wx-table">
+                    <thead>
+                        <tr>
+                            <th>日期 / 时段</th>
+                            <th>天气现象</th>
+                            <th class="col-right">气温 / 体感</th>
+                            <th class="col-right">降水 / 概率</th>
+                            <th class="col-right">降雪 / 积雪</th>
+                            <th class="col-right">风速 / 阵风</th>
+                            <th class="col-right">湿度 / 露点</th>
+                            <th class="col-right">海平面气压</th>
+                            <th class="col-right">云量 / 能见度 / UV</th>
+                        </tr>
+                    </thead>
+                    <tbody id="sub-hourly-tbody"></tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="bottom-spacer"></div>
+    </section>
+
+    <!-- ==================== PAGE 4: GFS PIPELINE & ENGINE MONITOR ==================== -->
+    <section id="p-gfs" class="page">
+        <div class="grid-4">
+            <div class="card">
+                <div class="val-sub" style="color: var(--success);">● 当前 GFS 周期</div>
+                <div class="val-big mono" style="font-size: 22px; color: var(--success);" id="gfs-kpi-run">--</div>
+                <div class="val-sub" id="gfs-kpi-frames">0 / 9 帧就绪</div>
+            </div>
+            <div class="card">
+                <div class="val-sub" style="color: var(--accent);">↓ 切片带宽缩减</div>
+                <div class="val-big" style="color: var(--accent);" id="gfs-kpi-slice-ratio">--×</div>
+                <div class="val-sub" id="gfs-kpi-slice-size">-- MB / -- MB</div>
+            </div>
+            <div class="card">
+                <div class="val-sub" style="color: var(--purple);">⚡ 纹理容量缩减</div>
+                <div class="val-big" style="color: var(--purple);" id="gfs-kpi-tex-ratio">--×</div>
+                <div class="val-sub" id="gfs-kpi-tex-size">总纹理 -- MB</div>
+            </div>
+            <div class="card">
+                <div class="val-sub" style="color: var(--teal);">● 单点缓存命中</div>
+                <div class="val-big" style="color: var(--teal);" id="gfs-kpi-hitrate">--%</div>
+                <div class="val-sub" id="gfs-kpi-cache-count">0 个 0.1° 网格</div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header">
+                <div class="card-title">NOAA GFS 0.25° → 0.5° 三通道 RGB 纹理帧（含降雪）</div>
+                <div class="header-action-wrap" style="display:flex;gap:8px;align-items:center;">
+                    <span class="tag neutral" id="gfs-sync-state">就绪</span>
+                    <button class="pill-btn" id="btn-gfs-sync">检查最新周期</button>
+                    <button class="pill-btn accent" id="btn-gfs-force">强制重建纹理</button>
+                </div>
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>预报时效</th>
+                            <th>有效时间 (UTC)</th>
+                            <th class="col-right">Range 切片</th>
+                            <th class="col-right">三纹理体积</th>
+                            <th>全球极值 (气温 / 风速 / 气压 / 最大雪深)</th>
+                            <th class="col-right">操作</th>
+                        </tr>
+                    </thead>
+                    <tbody id="gfs-frames-tbody"></tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="bottom-spacer"></div>
+    </section>
+
+    <!-- ==================== PAGE 4: PREFERENCES ==================== -->
+    <section id="p-settings" class="page">
+        <div class="list-group-header">单位与显示</div>
+        <div class="list-group">
+            <div class="list-row">
+                <div class="list-row-main">
+                    <span class="list-row-icon accent">
+                        <svg class="aui-icon sm" viewBox="0 0 24 24"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
+                    </span>
+                    <div class="list-row-title">温度单位</div>
+                </div>
+                <div class="segmented-control" id="pref-temp-unit">
+                    <button class="segment-btn active" data-val="C">°C</button>
+                    <button class="segment-btn" data-val="F">°F</button>
+                </div>
+            </div>
+
+            <div class="list-row">
+                <div class="list-row-main">
+                    <span class="list-row-icon teal">
+                        <svg class="aui-icon sm" viewBox="0 0 24 24"><path d="M9.59 4.59A2 2 0 1 1 11 8H2m10.59 11.41A2 2 0 1 0 14 16H2m15.73-8.27A2.5 2.5 0 1 1 19.5 12H2"/></svg>
+                    </span>
+                    <div class="list-row-title">风速单位</div>
+                </div>
+                <div class="segmented-control" id="pref-wind-unit">
+                    <button class="segment-btn active" data-val="ms">m/s</button>
+                    <button class="segment-btn" data-val="kmh">km/h</button>
+                    <button class="segment-btn" data-val="kt">kt</button>
+                </div>
+            </div>
+
+            <div class="list-row">
+                <div class="list-row-main">
+                    <span class="list-row-icon indigo">
+                        <svg class="aui-icon sm" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+                    </span>
+                    <div class="list-row-title">热力图层不透明度</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:10px;width:160px;">
+                    <input type="range" class="wx-slider" id="pref-opacity" min="25" max="90" value="68">
+                    <span class="mono" id="pref-opacity-val" style="font-size:12px;min-width:34px;text-align:right;">68%</span>
+                </div>
+            </div>
+
+            <div class="list-row">
+                <div class="list-row-main">
+                    <span class="list-row-icon purple">
+                        <svg class="aui-icon sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></svg>
+                    </span>
+                    <div class="list-row-title">风场粒子密度</div>
+                </div>
+                <div class="segmented-control" id="pref-particles">
+                    <button class="segment-btn" data-val="900">轻</button>
+                    <button class="segment-btn active" data-val="1800">中</button>
+                    <button class="segment-btn" data-val="3000">密</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="list-group-header">Poster 推送中心（poster.push.v1）</div>
+        <div class="card">
+            <div class="card-header">
+                <div class="card-title">服务连接与定时调度</div>
+                <div style="display:flex;align-items:center;gap:10px;">
+                    <span class="tag neutral" id="poster-key-status">未配置</span>
+                    <label class="switch" title="启用后台自动推送">
+                        <input type="checkbox" id="poster-enabled">
+                        <span class="slider"></span>
+                    </label>
+                </div>
+            </div>
+
+            <div class="form-grid" style="margin-bottom:14px;">
+                <div class="form-group" style="margin-bottom:0;">
+                    <label class="form-label">Poster 服务地址</label>
+                    <input type="url" class="form-control mono" id="poster-server-url" placeholder="https://poster.example.com">
+                </div>
+                <div class="form-group" style="margin-bottom:0;">
+                    <label class="form-label">推送密钥 (pst_...)</label>
+                    <input type="password" class="form-control mono" id="poster-push-key" placeholder="留空保持已存密钥" autocomplete="new-password">
+                </div>
+                <div class="form-group" style="margin-bottom:0;">
+                    <label class="form-label">推送频道</label>
+                    <input type="text" class="form-control mono" id="poster-channel" placeholder="weather">
+                </div>
+                <div class="form-group" style="margin-bottom:0;">
+                    <label class="form-label">GFS 外网回跳地址（可选）</label>
+                    <input type="url" class="form-control mono" id="poster-gfs-url" placeholder="https://weather.example.com">
+                </div>
+            </div>
+
+            <div class="list-group" style="margin-bottom:14px;">
+                <div class="list-row">
+                    <div class="list-row-main">
+                        <span class="list-row-icon accent">
+                            <svg class="aui-icon sm" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                        </span>
+                        <div>
+                            <div class="list-row-title">城市常驻实时天气卡</div>
+                            <div class="list-row-sub">metrics 指标 + 24h 火花线 + 7天温差条 + GFS 区域图原地静默刷新</div>
+                        </div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="poster-en-live" checked><span class="slider"></span></label>
+                </div>
+                <div class="list-row">
+                    <div class="list-row-main">
+                        <span class="list-row-icon purple">
+                            <svg class="aui-icon sm" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><line x1="7" y1="12" x2="17" y2="12"/></svg>
+                        </span>
+                        <div>
+                            <div class="list-row-title">iOS 桌面 Widget / 灵动岛进度</div>
+                            <div class="list-row-sub">progress 雨雪/日照过程追踪，自动 pinned 上小组件与灵动岛</div>
+                        </div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="poster-en-progress" checked><span class="slider"></span></label>
+                </div>
+                <div class="list-row">
+                    <div class="list-row-main">
+                        <span class="list-row-icon warning">
+                            <svg class="aui-icon sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2"/></svg>
+                        </span>
+                        <div>
+                            <div class="list-row-title">每日早晚多元素天气简报</div>
+                            <div class="list-row-sub">锁屏等值线大图 + timeline 演变 + Markdown 7日表 + 一键复制</div>
+                        </div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="poster-en-brief" checked><span class="slider"></span></label>
+                </div>
+                <div class="list-row">
+                    <div class="list-row-main">
+                        <span class="list-row-icon danger">
+                            <svg class="aui-icon sm" viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                        </span>
+                        <div>
+                            <div class="list-row-title">极端 / 突变天气强告警</div>
+                            <div class="list-row-sub">暴雪 / 暴雨 / 寒潮降温 / 大风 / 重污染自动突破专注模式推送（24h TTL）</div>
+                        </div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="poster-en-alerts" checked><span class="slider"></span></label>
+                </div>
+                <div class="list-row">
+                    <div class="list-row-main">
+                        <span class="list-row-icon teal">
+                            <svg class="aui-icon sm" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+                        </span>
+                        <div>
+                            <div class="list-row-title">NOAA GFS 新周期模式快报</div>
+                            <div class="list-row-sub">每日 4 次新周期同步完成后更新多城 72h 对比与全球极值卡</div>
+                        </div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="poster-en-gfs" checked><span class="slider"></span></label>
+                </div>
+                <div class="list-row">
+                    <div class="list-row-main">
+                        <span class="list-row-icon indigo">
+                            <svg class="aui-icon sm" viewBox="0 0 24 24"><path d="M12 2v20M4.93 4.93l14.14 14.14M2 12h20M4.93 19.07L19.07 4.93"/></svg>
+                        </span>
+                        <div>
+                            <div class="list-row-title">15 天恶劣天气过程跟踪实时卡</div>
+                            <div class="list-row-sub">双模式 GFS+ECMWF 逐 3 小时预报，含每 3 小时预计积雪深度与演变日志原地更新</div>
+                        </div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="poster-en-storm" checked><span class="slider"></span></label>
+                </div>
+                <div class="list-row">
+                    <div class="list-row-main">
+                        <span class="list-row-icon warning">
+                            <svg class="aui-icon sm" viewBox="0 0 24 24"><path d="M17 18a5 5 0 0 0-10 0"/><line x1="12" y1="9" x2="12" y2="2"/><line x1="4.22" y1="10.22" x2="5.64" y2="11.64"/><line x1="1" y1="18" x2="3" y2="18"/><line x1="21" y1="18" x2="23" y2="18"/><line x1="18.36" y1="11.64" x2="19.78" y2="10.22"/><line x1="23" y1="22" x2="1" y2="22"/></svg>
+                        </span>
+                        <div>
+                            <div class="list-row-title">绝美晚霞 / 朝霞出片提醒</div>
+                            <div class="list-row-sub">weather/glow 🌅 · 日落前 90 分钟与每晚 20:30 达标自动推送，观赏结束后自动隐藏</div>
+                        </div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="poster-en-glow" checked><span class="slider"></span></label>
+                </div>
+                <div class="list-row">
+                    <div class="list-row-main">
+                        <span class="list-row-icon accent">
+                            <svg class="aui-icon sm" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                        </span>
+                        <div>
+                            <div class="list-row-title">按推送类型自动分二级子频道</div>
+                            <div class="list-row-sub">大频道 🌦️ 全球气象 · 子频道：恶劣天气 ❄️ · 朝晚霞 🌅 · 实时天气 🌤️ · 天气预警 ⚠️ · 每日简报 🗓️ · GFS 模式 🛰️</div>
+                        </div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="poster-subchannel-by-type" checked><span class="slider"></span></label>
+                </div>
+            </div>
+
+            <div class="form-grid" style="margin-bottom:14px;">
+                <div class="form-group" style="margin-bottom:0;">
+                    <label class="form-label">早报时间 / 晚报时间</label>
+                    <div style="display:flex;gap:8px;">
+                        <input type="time" class="form-control mono" id="poster-morning-time" value="07:30">
+                        <input type="time" class="form-control mono" id="poster-evening-time" value="20:00">
+                    </div>
+                </div>
+                <div class="form-group" style="margin-bottom:0;">
+                    <label class="form-label">实时卡(分) / 15天跟踪(h) / 朝晚霞阈值(分)</label>
+                    <div style="display:flex;gap:8px;">
+                        <input type="number" class="form-control mono" id="poster-live-interval" min="10" max="360" value="30" title="常驻实时卡刷新间隔（分钟）">
+                        <input type="number" class="form-control mono" id="poster-storm-hours" min="1" max="24" value="3" title="15天过程跟踪周期（小时）">
+                        <input type="number" class="form-control mono" id="poster-glow-threshold" min="30" max="95" value="70" title="朝晚霞自动推送分数阈值（0~100分，默认70）">
+                    </div>
+                </div>
+                <div class="form-group" style="margin-bottom:0;">
+                    <label class="form-label">短临告警：雪 / 雨 / 降温 / 阵风 / AQI</label>
+                    <div style="display:flex;gap:6px;">
+                        <input type="number" step="0.5" class="form-control mono" id="poster-th-snow" value="2.0" title="48h 降雪 cm">
+                        <input type="number" step="1" class="form-control mono" id="poster-th-rain" value="15" title="24h 降雨 mm">
+                        <input type="number" step="1" class="form-control mono" id="poster-th-drop" value="8" title="24h降温 °C">
+                        <input type="number" step="1" class="form-control mono" id="poster-th-wind" value="12" title="阵风 m/s">
+                        <input type="number" step="10" class="form-control mono" id="poster-th-aqi" value="150" title="US AQI">
+                    </div>
+                </div>
+                <div class="form-group" style="margin-bottom:0;">
+                    <label class="form-label">15天过程阈值：雪(cm) / 雨(mm) / 降温(°C) / 阵风(m/s)</label>
+                    <div style="display:flex;gap:6px;">
+                        <input type="number" step="0.5" class="form-control mono" id="poster-storm-snow" value="3.0" title="过程累计降雪或净增积雪 cm">
+                        <input type="number" step="5" class="form-control mono" id="poster-storm-rain" value="35" title="过程累计降雨 mm">
+                        <input type="number" step="1" class="form-control mono" id="poster-storm-cold" value="10" title="48h 寒潮降温 °C">
+                        <input type="number" step="1" class="form-control mono" id="poster-storm-wind" value="14" title="过程最大阵风 m/s">
+                    </div>
+                </div>
+            </div>
+
+            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;align-items:center;">
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button type="button" class="pill-btn accent" id="btn-poster-save">保存配置</button>
+                    <button type="button" class="pill-btn" id="btn-poster-test-all">一键全形态推送预览</button>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <button type="button" class="action-btn" data-poster-push="live_card">推实时卡</button>
+                    <button type="button" class="action-btn" data-poster-push="storm_tracker">扫描并推15天跟踪卡</button>
+                    <button type="button" class="action-btn" data-poster-push="glow">推朝晚霞</button>
+                    <button type="button" class="action-btn" data-poster-push="daily_brief">推简报</button>
+                    <button type="button" class="action-btn" data-poster-push="alert_test">推告警演练</button>
+                    <button type="button" class="action-btn" data-poster-push="gfs_bulletin">推GFS快报</button>
+                </div>
+            </div>
+
+            <div id="poster-logs-wrap" style="margin-top:14px;display:none;">
+                <div class="val-sub" style="margin-bottom:6px;">最近推送记录</div>
+                <div class="list-group" id="poster-logs-list" style="margin-bottom:0;"></div>
+            </div>
+        </div>
+
+        <div class="list-group-header">缓存维护</div>
+        <div class="list-group">
+            <button type="button" class="list-row interactive" id="btn-clear-cache">
+                <div class="list-row-main">
+                    <span class="list-row-icon danger">
+                        <svg class="aui-icon sm" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                    </span>
+                    <div class="list-row-title">清空服务端天气与地名缓存</div>
+                </div>
+                <div class="list-row-end"><span class="list-chevron">›</span></div>
+            </button>
+        </div>
+
+        <div class="bottom-spacer"></div>
+    </section>
+</div>
+
+<!-- Signature AUI Floating Glass Dock -->
+<nav class="dock" aria-label="主导航">
+    <button class="dock-btn active" data-page="p-map" data-title="气象地图" onclick="switchPage('p-map', '气象地图', this)">
+        <svg class="aui-icon" viewBox="0 0 24 24"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
+        <span>气象地图</span>
+    </button>
+    <button class="dock-btn" data-page="p-forecast" data-title="城市实况" onclick="switchPage('p-forecast', '城市实况', this)">
+        <svg class="aui-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        <span>城市实况</span>
+    </button>
+    <button class="dock-btn" data-page="p-subs" data-title="城市订阅" onclick="switchPage('p-subs', '城市订阅', this)">
+        <svg class="aui-icon" viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+        <span>城市订阅</span>
+    </button>
+    <button class="dock-btn" data-page="p-gfs" data-title="GFS 引擎" onclick="switchPage('p-gfs', 'GFS 引擎', this)">
+        <svg class="aui-icon" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+        <span>GFS 引擎</span>
+    </button>
+    <button class="dock-btn" data-page="p-settings" data-title="偏好设置" onclick="switchPage('p-settings', '偏好设置', this)">
+        <svg class="aui-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>偏好设置</span>
+    </button>
+</nav>
+
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="/js/aui.bundle.js"></script>
+<script src="/js/map-engine.js?v=11"></script>
+<script src="/js/app.js?v=11"></script>
+</body>
+</html>
