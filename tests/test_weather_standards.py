@@ -156,6 +156,30 @@ def test_neutral_title_and_dual_model_divergence():
     assert "暴雪过程" not in payload["title"]
     assert "双模式分歧" in payload["tags"]
     assert snow_ev["grade_label"] in payload["tags"]
+    assert payload["channel"] == "weather/storm"
+    assert payload["parent_channel_name"] == "全球气象"
+    assert payload["parent_channel_icon"] == "🌦️"
+    assert payload["parent_channel_color"] == "accent"
+
+
+def test_poster_channel_fields_include_root_metadata():
+    bridge = PosterBridge(weather_service=None, gfs_pipeline=None, subs_loader=lambda: [])
+    bridge.config["channel"] = "weather"
+    bridge.config["subchannel_mode"] = "by_type"
+    f_live = bridge._channel_fields("live")
+    assert f_live["channel"] == "weather/live"
+    assert f_live["channel_name"] == "实时天气"
+    assert f_live["channel_icon"] == "🌤️"
+    assert f_live["parent_channel_name"] == "全球气象"
+    assert f_live["parent_channel_icon"] == "🌦️"
+    assert f_live["parent_channel_color"] == "accent"
+
+    bridge.config["subchannel_mode"] = "none"
+    f_root = bridge._channel_fields("live")
+    assert f_root["channel"] == "weather"
+    assert f_root["channel_name"] == "全球气象"
+    assert f_root["channel_icon"] == "🌦️"
+    assert "parent_channel_name" not in f_root
 
 
 def test_poster_alerts_include_special_weather_and_cma_grades():
@@ -188,5 +212,6 @@ if __name__ == "__main__":
     test_3h_phenomenon_monotonic_and_special_weather()
     test_cold_wind_heat_aqi_standards()
     test_neutral_title_and_dual_model_divergence()
+    test_poster_channel_fields_include_root_metadata()
     test_poster_alerts_include_special_weather_and_cma_grades()
     print("WEATHER_STANDARDS_TESTS_SUCCESS")

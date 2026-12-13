@@ -691,6 +691,10 @@ class PosterBridge:
     def is_configured(self) -> bool:
         return bool(self.config.get("server_url") and self.config.get("push_key"))
 
+    ROOT_CHANNEL_NAME = "全球气象"
+    ROOT_CHANNEL_ICON = "🌦️"
+    ROOT_CHANNEL_COLOR = "accent"
+
     def _resolve_channel(self, category: str) -> tuple[str, str, str, str]:
         """按方案 1 解析二级子频道路径、中文显示名、Emoji 图标与主题色。"""
         root = re.sub(r"[^a-z0-9_-]+", "", str(self.config.get("channel") or "weather").lower())[:32] or "weather"
@@ -704,20 +708,94 @@ class PosterBridge:
         }
         sub_slug, cn_name, icon, color = sub_map.get(category, ("live", "实时天气", "🌤️", "accent"))
         if str(self.config.get("subchannel_mode") or "by_type") == "none":
-            return root, "全球气象", "🌦️", "accent"
+            return root, self.ROOT_CHANNEL_NAME, self.ROOT_CHANNEL_ICON, self.ROOT_CHANNEL_COLOR
         return f"{root}/{sub_slug}", cn_name, icon, color
+
+    def _channel_fields(self, category: str) -> dict[str, str]:
+        """构造 Poster 推送载荷的频道元数据（含二级子频道及一级父频道中文名与图标）。"""
+        ch, ch_name, ch_icon, ch_color = self._resolve_channel(category)
+        fields: dict[str, str] = {
+            "channel": ch,
+            "channel_name": ch_name,
+            "channel_icon": ch_icon,
+            "channel_color": ch_color,
+        }
+        if "/" in ch:
+            fields["parent_channel_name"] = self.ROOT_CHANNEL_NAME
+            fields["parent_channel_icon"] = self.ROOT_CHANNEL_ICON
+            fields["parent_channel_color"] = self.ROOT_CHANNEL_COLOR
+        return fields
 
     async def _ensure_root_channel_icon(self, client: httpx.AsyncClient) -> None:
         """
-        为大频道（如 weather）设置图标 🌦️ 与中文名「全球气象」：
-        Poster 推送子频道时不会自动回写父频道图标，因此按根频道一次性静默写入后立即删除占位卡，零残留。
+        确保一级父频道（如 weather）具备中文名「全球气象」与图标 🌦️：
+        1. 优先查询并调用 Poster 频道管理接口 POST /api/app/channels（保留用户既有免打扰/保留期等配置，仅补齐默认占位）；
+        2. 若无频道管理写权限（如非默认推送密钥返回 403），回退至父频道静默占位卡（新版 Poster 亦会在每次子频道推送时通过 parent_channel_* 自动补齐）。
         """
         if str(self.config.get("subchannel_mode") or "by_type") == "none":
             return
         root = re.sub(r"[^a-z0-9_-]+", "", str(self.config.get("channel") or "weather").lower())[:32] or "weather"
-        init_sig = f"{self.config.get('server_url')}|{root}|🌦️"
+        init_sig = f"v2|{self.config.get('server_url')}|{root}|{self.ROOT_CHANNEL_NAME}|{self.ROOT_CHANNEL_ICON}"
         if self.state.get("root_channel_icon_inited") == init_sig:
             return
+
+        # 路径 1：直接通过 Poster 频道管理接口补齐（兼容旧版 Poster 与已有默认占位父频道）
+        ch_api_url = f"{self.config['server_url']}/api/app/channels"
+        try:
+            existing_root: dict[str, Any] | None = None
+            list_resp = await client.get(ch_api_url, headers=self._headers())
+            if list_resp.status_code == 200:
+                raw_data = list_resp.json()
+                ch_list = (
+                    raw_data.get("items") if raw_data.get("items") is not None else raw_data.get("channels")
+                ) if isinstance(raw_data, dict) else raw_data
+                if isinstance(ch_list, list):
+                    existing_root = next(
+                        (c for c in ch_list if isinstance(c, dict) and str(c.get("id") or "") == root),
+                        None,
+                    )
+
+            if existing_root is not None:
+                cur_name = str(existing_root.get("name") or "").strip()
+                cur_icon = str(existing_root.get("icon") or "").strip()
+                needs_name = cur_name in ("", root)
+                needs_icon = cur_icon in ("", "📌") and not bool(existing_root.get("icon_locked"))
+                if not needs_name and not needs_icon:
+                    self.state["root_channel_icon_inited"] = init_sig
+                    self._save_state()
+                    return
+                upsert_body: dict[str, Any] = {
+                    "id": root,
+                    "name": self.ROOT_CHANNEL_NAME if needs_name else cur_name,
+                    "icon": self.ROOT_CHANNEL_ICON if needs_icon else cur_icon,
+                    "color": str(existing_root.get("color") or self.ROOT_CHANNEL_COLOR),
+                    "quiet_start": str(existing_root.get("quiet_start") or ""),
+                    "quiet_end": str(existing_root.get("quiet_end") or ""),
+                    "retention_days": int(existing_root.get("retention_days") or 0),
+                    "sort_order": int(existing_root.get("sort_order") if existing_root.get("sort_order") is not None else 50),
+                    "show_in_inbox": bool(existing_root.get("show_in_inbox", True)),
+                    "parent_id": str(existing_root.get("parent_id") or ""),
+                    "icon_locked": bool(existing_root.get("icon_locked", False)),
+                }
+            else:
+                upsert_body = {
+                    "id": root,
+                    "name": self.ROOT_CHANNEL_NAME,
+                    "icon": self.ROOT_CHANNEL_ICON,
+                    "color": self.ROOT_CHANNEL_COLOR,
+                    "icon_locked": False,
+                }
+
+            up_resp = await client.post(ch_api_url, headers=self._headers(), json=upsert_body)
+            if up_resp.status_code in (200, 201):
+                self.state["root_channel_icon_inited"] = init_sig
+                self._save_state()
+                return
+            logger.debug("Root channel upsert via /api/app/channels returned HTTP %s, falling back to card init", up_resp.status_code)
+        except Exception as exc:
+            logger.debug("Root channel upsert via /api/app/channels skipped: %s", exc)
+
+        # 路径 2：兜底走父频道静默占位卡（适用于非默认推送密钥或未开放 /api/app/channels 写权限场景）
         init_key = f"gfs-root-icon-{_slug(root)}"
         url = f"{self.config['server_url']}/api/v1/cards/{init_key}"
         try:
@@ -726,9 +804,9 @@ class PosterBridge:
                 headers=self._headers(),
                 json={
                     "channel": root,
-                    "channel_name": "全球气象",
-                    "channel_icon": "🌦️",
-                    "channel_color": "accent",
+                    "channel_name": self.ROOT_CHANNEL_NAME,
+                    "channel_icon": self.ROOT_CHANNEL_ICON,
+                    "channel_color": self.ROOT_CHANNEL_COLOR,
                     "title": "全球气象频道初始化",
                     "summary": "初始化父频道图标",
                     "notify": False,
@@ -745,8 +823,10 @@ class PosterBridge:
                     pass
                 self.state["root_channel_icon_inited"] = init_sig
                 self._save_state()
+            else:
+                logger.warning("Root channel icon init failed: HTTP %s %s", resp.status_code, resp.text[:120])
         except Exception as exc:
-            logger.debug("Root channel icon init skipped: %s", exc)
+            logger.warning("Root channel icon init error: %s", exc)
 
     def _headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
         h = {
@@ -864,12 +944,8 @@ class PosterBridge:
             blocks.append({"type": "markdown", "text": md_text})
 
             live_stale_s = max(3600, int(self.config.get("live_card_interval_min") or 30) * 60 * 3)
-            ch_live, ch_live_name, ch_live_icon, ch_live_color = self._resolve_channel("live")
             payload: dict[str, Any] = {
-                "channel": ch_live,
-                "channel_name": ch_live_name,
-                "channel_icon": ch_live_icon,
-                "channel_color": ch_live_color,
+                **self._channel_fields("live"),
                 "thread": city["name"],
                 "title": f"{city['name']} · 实时气象看板",
                 "subtitle": f"{cur.get('weather_text', '--')} · 更新 {datetime.now(CST).strftime('%H:%M')}",
@@ -930,12 +1006,8 @@ class PosterBridge:
                 blocks.append({"type": "timeline", "items": timeline_items})
             blocks.append({"type": "markdown", "text": md_text})
 
-            ch_brief, ch_brief_name, ch_brief_icon, ch_brief_color = self._resolve_channel("brief")
             payload: dict[str, Any] = {
-                "channel": ch_brief,
-                "channel_name": ch_brief_name,
-                "channel_icon": ch_brief_icon,
-                "channel_color": ch_brief_color,
+                **self._channel_fields("brief"),
                 "thread": city["name"],
                 "title": f"{city['name']} · {slot_label} ({date_tag})",
                 "subtitle": f"{cur.get('weather_text', '--')} · {cur.get('temp', '--')}°C · GFS 混合预报",
@@ -1004,12 +1076,8 @@ class PosterBridge:
             if timeline_items:
                 blocks.append({"type": "timeline", "items": timeline_items})
 
-            ch_alert, ch_alert_name, ch_alert_icon, ch_alert_color = self._resolve_channel("alert")
             payload: dict[str, Any] = {
-                "channel": ch_alert,
-                "channel_name": ch_alert_name,
-                "channel_icon": ch_alert_icon,
-                "channel_color": ch_alert_color,
+                **self._channel_fields("alert"),
                 "thread": f"{city['name']}预警",
                 "title": f"⚠ {city['name']} · {top['title']}",
                 "subtitle": f"共 {len(alerts)} 项{alert_kind_cn} · 24h 有效",
@@ -1079,12 +1147,8 @@ class PosterBridge:
             {"key": "subs", "label": "订阅监控城市", "value": str(len(subs)), "unit": "城", "delta": "自动同步", "tone": "indigo"},
         ]
 
-        ch_gfs, ch_gfs_name, ch_gfs_icon, ch_gfs_color = self._resolve_channel("gfs")
         payload: dict[str, Any] = {
-            "channel": ch_gfs,
-            "channel_name": ch_gfs_name,
-            "channel_icon": ch_gfs_icon,
-            "channel_color": ch_gfs_color,
+            **self._channel_fields("gfs"),
             "thread": "GFS数值模式",
             "title": f"NOAA GFS 周期快报 · {run_id}",
             "subtitle": f"0–72h 全球格点已更新 · {len(subs)} 个订阅城市",
@@ -1320,12 +1384,8 @@ class PosterBridge:
                 ends_at_iso = None
 
         storm_stale_s = max(7200, int(self.config.get("storm_interval_hours") or 3) * 3600 * 2)
-        ch_storm, ch_storm_name, ch_storm_icon, ch_storm_color = self._resolve_channel("storm")
         payload: dict[str, Any] = {
-            "channel": ch_storm,
-            "channel_name": ch_storm_name,
-            "channel_icon": ch_storm_icon,
-            "channel_color": ch_storm_color,
+            **self._channel_fields("storm"),
             "thread": f"{city_name}恶劣天气",
             "title": title_str[:120],
             "subtitle": f"{chain_summary[:64]} · 每 {self.config.get('storm_interval_hours', 3)}h 更新 ({now_hm})",
@@ -1483,7 +1543,6 @@ class PosterBridge:
         except Exception:
             pass
 
-        ch_glow, ch_glow_name, ch_glow_icon, ch_glow_color = self._resolve_channel("glow")
         html_block = build_glow_html_block(
             {**glow_data, "days": days[day_index:] if day_index > 0 else days},
             focus_kind=focus_kind,
@@ -1521,10 +1580,7 @@ class PosterBridge:
         )
 
         payload: dict[str, Any] = {
-            "channel": ch_glow,
-            "channel_name": ch_glow_name,
-            "channel_icon": ch_glow_icon,
-            "channel_color": ch_glow_color,
+            **self._channel_fields("glow"),
             "thread": f"{city_name}朝晚霞",
             "title": f"{ev.get('badge', '🌅')} · {city_name}{day_lbl}{kind_cn} ({score}分)",
             "subtitle": f"最佳窗 {ev.get('window', '--')} · {ev.get('palette_name', '')}",
