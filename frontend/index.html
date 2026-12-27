@@ -3,13 +3,13 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>GFS Weather · 混合气象视界</title>
+    <title>AstroCast · 天文气象播报</title>
     <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
     <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
     <script>try{var t=localStorage.getItem('aui_theme_mode');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}</script>
     <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
     <link rel="stylesheet" href="/css/aui.bundle.css">
-    <link rel="stylesheet" href="/css/weather.css?v=12">
+    <link rel="stylesheet" href="/css/weather.css?v=23">
 </head>
 <body class="mode-map">
 
@@ -22,7 +22,7 @@
     <canvas id="wind-canvas" aria-hidden="true"></canvas>
     <canvas id="labels-canvas" aria-hidden="true"></canvas>
 
-    <!-- Floating Top Controls: Row 1 (Search + Theme at Top-Right), Row 2 (Scrollable Layer Bar) -->
+    <!-- Floating Top Controls: Row 1 (Search + GFS Status + Theme), Row 2 (Compact Layer Bar + Options Popover) -->
     <div class="map-top-bar">
         <div class="map-top-row1">
             <div class="wx-search-wrap">
@@ -35,26 +35,44 @@
                 <div class="wx-search-dropdown wx-glass" id="map-search-dropdown" role="listbox"></div>
             </div>
 
-            <button class="pill-btn wx-glass wx-theme-top-btn" onclick="cycleTheme()" title="切换主题" aria-label="切换主题">
-                <span id="theme-icon">🌓</span>
-                <span id="theme-label" class="pill-text">自动</span>
-            </button>
+            <div class="map-top-actions">
+                <button type="button" class="pill-btn wx-glass wx-gfs-chip" id="btn-map-gfs-pill" onclick="switchPage('p-settings', '偏好设置'); setTimeout(() => document.getElementById('settings-gfs-section')?.scrollIntoView({behavior:'smooth', block:'start'}), 80);" title="前往偏好设置查看 NOAA GFS 模式周期与同步状态">
+                    <span class="wx-gfs-dot" id="map-gfs-dot"></span>
+                    <span class="mono" id="map-gfs-run">GFS…</span>
+                </button>
+                <button class="pill-btn wx-glass wx-theme-top-btn" onclick="cycleTheme()" title="切换主题" aria-label="切换主题">
+                    <span id="theme-icon">🌓</span>
+                    <span id="theme-label" class="pill-text">自动</span>
+                </button>
+            </div>
         </div>
 
-        <div class="wx-layer-bar wx-glass">
-            <div class="segmented-control" id="layer-segmented" role="tablist" aria-label="气象图层">
-                <button class="segment-btn active" data-layer="acc_snow" role="tab" aria-selected="true">累计降雪</button>
-                <button class="segment-btn" data-layer="acc_precip" role="tab" aria-selected="false">累计降水</button>
-                <button class="segment-btn" data-layer="temp" role="tab" aria-selected="false">气温</button>
-                <button class="segment-btn" data-layer="wind" role="tab" aria-selected="false">风速</button>
-                <button class="segment-btn" data-layer="snow" role="tab" aria-selected="false">积雪</button>
-                <button class="segment-btn" data-layer="pressure" role="tab" aria-selected="false">气压</button>
+        <div class="wx-layer-row">
+            <div class="wx-layer-bar wx-glass">
+                <div class="segmented-control" id="layer-segmented" role="tablist" aria-label="气象图层">
+                    <button class="segment-btn active" data-layer="acc_snow" role="tab" aria-selected="true">降雪</button>
+                    <button class="segment-btn" data-layer="acc_precip" role="tab" aria-selected="false">降水</button>
+                    <button class="segment-btn" data-layer="temp" role="tab" aria-selected="false">气温</button>
+                    <button class="segment-btn" data-layer="wind" role="tab" aria-selected="false">风速</button>
+                    <button class="segment-btn" data-layer="snow" role="tab" aria-selected="false">积雪</button>
+                    <button class="segment-btn" data-layer="pressure" role="tab" aria-selected="false">气压</button>
+                </div>
+                <div class="wx-layer-toggles">
+                    <button type="button" class="pill-btn accent" id="btn-toggle-contour" title="切换 Meteologix 离散分级等值线 / 平滑热力图">等值线</button>
+                    <button type="button" class="pill-btn accent" id="btn-toggle-cnlabels" title="开关高清晰中文县级地名注记">县名</button>
+                    <button type="button" class="pill-btn accent" id="btn-toggle-particles" title="开关 10m 动态风场粒子">风流线</button>
+                    <button type="button" class="pill-btn accent" id="btn-toggle-labels" title="开关极值与数值标牌">极值</button>
+                </div>
+                <button type="button" class="pill-btn wx-layer-more-btn" id="btn-layer-options" title="图层叠加选项" aria-expanded="false" aria-controls="wx-layer-popover">
+                    <svg class="aui-icon sm" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+                </button>
             </div>
-            <div class="wx-layer-toggles">
-                <button class="pill-btn accent" id="btn-toggle-contour" title="切换 Meteologix 离散分级等值线 / 平滑热力图">等值线</button>
-                <button class="pill-btn accent" id="btn-toggle-cnlabels" title="开关高清晰中文县级地名注记">县名</button>
-                <button class="pill-btn accent" id="btn-toggle-particles" title="开关 10m 动态风场粒子">风流线</button>
-                <button class="pill-btn accent" id="btn-toggle-labels" title="开关极值与数值标牌">极值</button>
+            <!-- 移动端图层叠加弹出菜单 -->
+            <div class="wx-layer-popover wx-glass" id="wx-layer-popover" role="menu">
+                <button type="button" class="pill-btn accent" data-mirror-toggle="btn-toggle-contour">等值线</button>
+                <button type="button" class="pill-btn accent" data-mirror-toggle="btn-toggle-cnlabels">中文县名</button>
+                <button type="button" class="pill-btn accent" data-mirror-toggle="btn-toggle-particles">风流线</button>
+                <button type="button" class="pill-btn accent" data-mirror-toggle="btn-toggle-labels">极值标牌</button>
             </div>
         </div>
     </div>
@@ -95,101 +113,109 @@
         </div>
     </div>
 
-    <!-- Swipeable Bottom Sheet Drawer: Point Weather Card + Forecast Timeline & Legend -->
-    <div class="wx-bottom-drawer" id="wx-bottom-drawer" data-state="open">
-        <div class="wx-drawer-handle wx-glass" id="wx-drawer-handle" role="button" tabindex="0" aria-label="上拉展开或下拉隐藏底部面板">
-            <span class="wx-drawer-grabber" aria-hidden="true"></span>
-            <div class="wx-drawer-peek" id="wx-drawer-peek">
-                <span id="drawer-peek-city">北京</span>
-                <span class="mono" id="drawer-peek-temp">--°</span>
-                <span class="mono" id="drawer-peek-time" style="color:var(--text-sec);">+72h</span>
-                <span class="wx-drawer-chevron" id="drawer-chevron">⌄</span>
+    <!-- Tri-State Physical Snap Bottom Drawer: collapsed (mini timeline) / peek (summary + timeline) / expanded (full point details) -->
+    <div class="wx-bottom-drawer" id="wx-bottom-drawer" data-state="peek">
+        <div class="wx-drawer-sheet wx-glass">
+            <div class="wx-drawer-handle" id="wx-drawer-handle" role="button" tabindex="0" aria-label="上拉展开或下拉收起底部面板">
+                <span class="wx-drawer-grabber" aria-hidden="true"></span>
+                <div class="wx-drawer-peek" id="wx-drawer-peek">
+                    <span id="drawer-peek-city">北京</span>
+                    <span class="mono" id="drawer-peek-temp">--°</span>
+                    <span class="mono wx-drawer-peek-gfs" id="drawer-peek-gfs"></span>
+                    <span class="mono" id="drawer-peek-time" style="color:var(--text-sec);">+72h</span>
+                    <span class="wx-drawer-chevron" id="drawer-chevron">⌃</span>
+                </div>
             </div>
-        </div>
 
-        <div class="wx-drawer-content" id="wx-drawer-content">
-            <!-- Point Weather Card -->
-            <aside class="wx-point-card wx-glass collapsed" id="wx-point-card" aria-label="点位实况">
-                <div class="wx-point-head">
-                    <div>
-                        <div class="wx-point-title" id="card-city-name">北京</div>
-                        <div class="wx-point-meta">
-                            <span class="copy-chip mono" id="card-coords" data-aui-copy="39.90, 116.41">39.90°, 116.41°</span>
-                            <span class="tag neutral" id="card-cache-tag">--</span>
+            <!-- Unified Scrollable Point Weather Section (visible in peek & expanded) -->
+            <div class="wx-drawer-content" id="wx-drawer-content">
+                <aside class="wx-point-card" id="wx-point-card" aria-label="点位实况">
+                    <div class="wx-point-head">
+                        <div style="min-width:0;">
+                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                                <div class="wx-point-title" id="card-city-name">北京</div>
+                                <span class="tag accent mono" id="card-gfs-grid-chip" style="display:none;">GFS --</span>
+                            </div>
+                            <div class="wx-point-meta">
+                                <span class="copy-chip mono" id="card-coords" data-aui-copy="39.90, 116.41">39.90°, 116.41°</span>
+                                <span class="tag neutral" id="card-cache-tag">--</span>
+                            </div>
                         </div>
-                    </div>
-                    <div style="display:flex;align-items:center;gap:8px;">
-                        <span class="mono" id="card-temp-mini" style="font-size:20px;font-weight:800;font-variant-numeric:tabular-nums;">--°</span>
-                        <button class="icon-btn" id="btn-collapse-card" title="展开/收起详细实况" aria-label="展开详细实况">
-                            <svg class="aui-icon sm" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
-                        </button>
-                    </div>
-                </div>
-
-                <div class="wx-point-body">
-                    <div class="wx-hero-row">
-                        <div class="wx-hero-temp" id="card-temp">--°</div>
-                        <div class="wx-hero-cond">
-                            <div class="wx-hero-text" id="card-cond">--</div>
-                            <div class="wx-hero-hi-lo" id="card-hilo">体感 --° · -- / --</div>
+                        <div class="wx-point-head-right">
+                            <span class="mono" id="card-temp-mini">--°</span>
+                            <button type="button" class="pill-btn" id="btn-card-sub" title="订阅当前城市" style="height:28px;padding:0 9px;font-size:11px;">☆ 订阅</button>
+                            <button type="button" class="pill-btn accent" onclick="switchPage('p-forecast', '城市实况')" style="height:28px;padding:0 10px;font-size:11px;">详情 ›</button>
                         </div>
                     </div>
 
-                    <div class="wx-mini-grid">
-                        <div class="wx-mini-cell">
-                            <div class="wx-mini-k">10m 风场</div>
-                            <div class="wx-mini-v" id="card-wind">--</div>
+                    <div class="wx-point-body">
+                        <div class="wx-hero-row">
+                            <div class="wx-hero-temp" id="card-temp">--°</div>
+                            <div class="wx-hero-cond">
+                                <div class="wx-hero-text" id="card-cond">--</div>
+                                <div class="wx-hero-hi-lo" id="card-hilo">体感 --° · -- / --</div>
+                            </div>
                         </div>
-                        <div class="wx-mini-cell">
-                            <div class="wx-mini-k">降水 / 积雪</div>
-                            <div class="wx-mini-v" id="card-precip-snow">--</div>
+
+                        <div class="wx-mini-grid">
+                            <div class="wx-mini-cell">
+                                <div class="wx-mini-k">10m 风场</div>
+                                <div class="wx-mini-v" id="card-wind">--</div>
+                            </div>
+                            <div class="wx-mini-cell">
+                                <div class="wx-mini-k">降水 / 积雪</div>
+                                <div class="wx-mini-v" id="card-precip-snow">--</div>
+                            </div>
+                            <div class="wx-mini-cell">
+                                <div class="wx-mini-k">海平面气压</div>
+                                <div class="wx-mini-v" id="card-pressure">-- hPa</div>
+                            </div>
+                            <div class="wx-mini-cell">
+                                <div class="wx-mini-k">空气质量</div>
+                                <div class="wx-mini-v" id="card-aqi">--</div>
+                            </div>
                         </div>
-                        <div class="wx-mini-cell">
-                            <div class="wx-mini-k">海平面气压</div>
-                            <div class="wx-mini-v" id="card-pressure">-- hPa</div>
+
+                        <div class="wx-spark-wrap">
+                            <div class="wx-spark-head">
+                                <span>未来 24 小时气温</span>
+                                <span class="mono" id="card-spark-range">--</span>
+                            </div>
+                            <canvas id="mini-spark-canvas"></canvas>
                         </div>
-                        <div class="wx-mini-cell">
-                            <div class="wx-mini-k">空气质量</div>
-                            <div class="wx-mini-v" id="card-aqi">--</div>
+
+                        <div class="wx-point-foot">
+                            <span class="val-sub mono" id="card-updated">--</span>
+                            <span class="val-sub mono" id="card-gfs-detail-line"></span>
                         </div>
                     </div>
+                </aside>
+            </div>
 
-                    <div class="wx-spark-wrap">
-                        <div class="wx-spark-head">
-                            <span>未来 24 小时气温</span>
-                            <span class="mono" id="card-spark-range">--</span>
-                        </div>
-                        <canvas id="mini-spark-canvas"></canvas>
-                    </div>
-
-                    <div class="wx-point-foot">
-                        <span class="val-sub mono" id="card-updated">--</span>
-                        <div style="display:flex;gap:6px;align-items:center;">
-                            <button type="button" class="pill-btn" id="btn-card-sub" title="订阅当前城市" style="height:30px;padding:0 10px;font-size:12px;">☆ 订阅</button>
-                            <button class="pill-btn accent" onclick="switchPage('p-forecast', '城市实况')" style="height:30px;padding:0 12px;font-size:12px;">
-                                <span>详情</span>
-                                <span>›</span>
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </aside>
-
-            <!-- GFS Forecast Timeline + Discrete Color Legend -->
-            <div class="wx-timeline-dock wx-glass" id="wx-timeline-dock">
+            <!-- Persistent Forecast Timeline & Adaptive Legend (always accessible across all 3 states) -->
+            <div class="wx-timeline-dock" id="wx-timeline-dock">
                 <div class="wx-timeline-row">
-                    <button class="wx-play-btn" id="btn-timeline-play" title="播放/暂停 72h 预报" aria-label="播放预报时间轴">
+                    <button type="button" class="wx-play-btn" id="btn-timeline-play" title="播放/暂停 72h 预报 (Space)" aria-label="播放预报时间轴">
                         <svg class="aui-icon sm" id="icon-play" viewBox="0 0 24 24" style="fill:currentColor;stroke:none;"><polygon points="6 4 20 12 6 20 6 4"/></svg>
                     </button>
-                    <div class="wx-time-label" id="timeline-label">+00h · 实况</div>
+                    <button type="button" class="wx-step-btn" id="btn-timeline-prev" title="上一时次 (←)" aria-label="上一时次">‹</button>
                     <div class="wx-range-wrap">
-                        <input type="range" class="wx-slider" id="timeline-slider" min="0" max="0" value="0" step="1" aria-label="预报时次">
+                        <div class="wx-slider-bubble mono" id="timeline-bubble"></div>
+                        <div class="wx-slider-hit">
+                            <input type="range" class="wx-slider" id="timeline-slider" min="0" max="0" value="0" step="1" aria-label="预报时次">
+                        </div>
                         <div class="wx-ticks" id="timeline-ticks"></div>
                     </div>
+                    <button type="button" class="wx-step-btn" id="btn-timeline-next" title="下一时次 (→)" aria-label="下一时次">›</button>
+                    <button type="button" class="wx-speed-btn mono" id="btn-timeline-speed" title="切换播放倍速">1×</button>
+                    <div class="wx-time-label" id="timeline-label">加载中…</div>
                 </div>
                 <div class="wx-legend-row">
                     <span class="wx-legend-name" id="legend-name">累计降雪 (mm)</span>
-                    <div class="wx-legend-steps" id="legend-steps"></div>
+                    <div class="wx-legend-track-wrap">
+                        <div class="wx-legend-pointer" id="legend-pointer" aria-hidden="true"></div>
+                        <div class="wx-legend-steps" id="legend-steps"></div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -241,6 +267,9 @@
             </div>
         </div>
 
+        <!-- 未来 15 天过程预警条（非订阅城市也可即看） -->
+        <div class="card wx-storm-banner" id="forecast-storm-banner" style="display:none;"></div>
+
         <div class="grid-4">
             <div class="card">
                 <div class="val-sub" style="color: var(--accent);" id="kpi-loc-label">● 实时气温</div>
@@ -266,17 +295,21 @@
 
         <div class="card">
             <div class="card-header">
-                <div class="card-title">48 小时逐时演变</div>
+                <div>
+                    <div class="card-title">48 小时逐时演变</div>
+                    <div class="val-sub" style="font-size:11px;margin-top:2px;">悬停或左右滑动查看逐小时精确数值</div>
+                </div>
                 <div class="segmented-control" id="hourly-metric-seg">
                     <button class="segment-btn active" data-metric="temp">气温</button>
-                    <button class="segment-btn" data-metric="precip">降水</button>
+                    <button class="segment-btn" data-metric="precip">降水 mm/%</button>
                     <button class="segment-btn" data-metric="snow">降雪</button>
                     <button class="segment-btn" data-metric="wind">风速</button>
                     <button class="segment-btn" data-metric="pressure">气压</button>
                 </div>
             </div>
-            <div class="wx-chart-box">
+            <div class="wx-chart-box" id="hourly-chart-box">
                 <canvas id="hourly-chart-canvas"></canvas>
+                <div class="wx-chart-tooltip wx-glass" id="hourly-chart-tooltip" aria-hidden="true"></div>
             </div>
         </div>
 
@@ -377,7 +410,8 @@
                         <span class="tag accent mono" id="sub-active-coord">--</span>
                         <span class="tag neutral" id="sub-row-count">0 条时段</span>
                     </div>
-                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                    <div class="sub-head-actions">
+                        <button type="button" class="pill-btn" id="btn-sub-pin-top" title="将此城市置顶为默认首城">置顶</button>
                         <button type="button" class="pill-btn accent" id="btn-sub-push-poster">推送至 Poster</button>
                         <button type="button" class="pill-btn" id="btn-sub-locate-map">在地图查看</button>
                         <button type="button" class="pill-btn" id="btn-sub-refresh">刷新数据</button>
@@ -388,11 +422,18 @@
                 <!-- Date Filter Strip (All 7 Days / Specific Date) -->
                 <div class="wx-sub-day-strip" id="sub-day-pills"></div>
 
-                <!-- Step & Weather Condition Filters -->
+                <!-- Step, Condition & View Filters -->
                 <div class="sub-filter-bar">
-                    <div class="segmented-control" id="sub-step-seg">
-                        <button type="button" class="segment-btn active" data-step="1">逐 1 小时</button>
-                        <button type="button" class="segment-btn" data-step="3">逐 3 小时</button>
+                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                        <div class="segmented-control" id="sub-step-seg">
+                            <button type="button" class="segment-btn active" data-step="1">逐 1 小时</button>
+                            <button type="button" class="segment-btn" data-step="3">逐 3 小时</button>
+                        </div>
+                        <div class="segmented-control" id="sub-view-seg">
+                            <button type="button" class="segment-btn active" data-view="auto">自适应</button>
+                            <button type="button" class="segment-btn" data-view="table">表格</button>
+                            <button type="button" class="segment-btn" data-view="cards">卡片</button>
+                        </div>
                     </div>
                     <div class="segmented-control" id="sub-cond-seg">
                         <button type="button" class="segment-btn active" data-cond="all">全部时段</button>
@@ -403,7 +444,7 @@
                 </div>
             </div>
 
-            <div class="table-wrap sub-table-scroll">
+            <div class="table-wrap sub-table-scroll" id="sub-table-wrap">
                 <table class="sub-wx-table">
                     <thead>
                         <tr>
@@ -421,13 +462,913 @@
                     <tbody id="sub-hourly-tbody"></tbody>
                 </table>
             </div>
+            <div class="sub-card-list" id="sub-hourly-cards" style="display:none;"></div>
         </div>
 
         <div class="bottom-spacer"></div>
     </section>
 
-    <!-- ==================== PAGE 4: GFS PIPELINE & ENGINE MONITOR ==================== -->
-    <section id="p-gfs" class="page">
+    <!-- ==================== PAGE 4: PUSH CENTER (Poster poster.push.v1) ==================== -->
+    <section id="p-push" class="page">
+        <!-- 顶部总控概览卡 -->
+        <div class="card push-hero-card">
+            <div class="push-hero-top">
+                <div class="push-hero-meta">
+                    <div class="push-hero-title-row">
+                        <span class="push-hero-title">Poster 推送中心</span>
+                        <span class="tag neutral" id="poster-key-status">未配置</span>
+                    </div>
+                    <div class="val-sub" id="poster-enabled-summary">后台自动调度与活跃期静默原地刷新 · 协议 poster.push.v1</div>
+                    <a class="push-hero-repo-link" href="https://github.com/Level6me/poster" target="_blank" rel="noopener noreferrer" aria-label="打开 Poster GitHub 开源仓库">
+                        <svg class="push-hero-repo-svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"/></svg>
+                        <span class="mono push-hero-repo-url">https://github.com/Level6me/poster</span>
+                        <span class="push-hero-repo-arrow">↗</span>
+                    </a>
+                </div>
+                <div class="push-hero-controls">
+                    <label class="push-master-toggle" title="启用后台自动推送">
+                        <span class="push-master-label">自动推送</span>
+                        <span class="switch">
+                            <input type="checkbox" id="poster-enabled">
+                            <span class="slider"></span>
+                        </span>
+                    </label>
+                    <button type="button" class="pill-btn accent" id="btn-poster-save">保存配置</button>
+                    <button type="button" class="pill-btn" id="btn-poster-test-all">全形态预览</button>
+                </div>
+            </div>
+
+            <div class="push-tabs-bar">
+                <div class="segmented-control" id="push-tab-segmented">
+                    <button type="button" class="segment-btn active" data-push-tab="modules">推送模块</button>
+                    <button type="button" class="segment-btn" data-push-tab="connect">连接与记录</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- TAB 1: 推送模块（全局时间段 + 三大业务域分组，每张卡片内置开关 + 通知等级 + 独立时间段 + 专属参数 + 单项试推） -->
+        <div class="push-tab-panel active" data-push-panel="modules">
+            <!-- 全局推送时间段紧凑条 -->
+            <div class="card push-global-win-card" id="push-global-win-card">
+                <div class="push-gwin-head">
+                    <div class="push-gwin-title">
+                        <span>⏰ 全局推送时间段</span>
+                        <span class="val-sub" id="poster-win-hint">当前全天允许推送</span>
+                    </div>
+                    <label class="switch switch-sm" title="启用全局允许推送时间段">
+                        <input type="checkbox" id="poster-win-enabled">
+                        <span class="slider"></span>
+                    </label>
+                </div>
+                <div class="push-gwin-body" id="push-gwin-body">
+                    <div class="push-time-range">
+                        <input type="time" class="form-control mono push-time-input" id="poster-win-start" value="07:00" aria-label="全局开始时间">
+                        <span class="push-time-sep">至</span>
+                        <input type="time" class="form-control mono push-time-input" id="poster-win-end" value="22:30" aria-label="全局结束时间">
+                    </div>
+                    <select class="form-control push-select" id="poster-win-action" aria-label="时段外处理策略">
+                        <option value="mute">时段外静默入卡</option>
+                        <option value="skip">时段外跳过推送</option>
+                    </select>
+                    <label class="push-inline-check">
+                        <input type="checkbox" id="poster-win-critical" checked>
+                        <span>紧急告警穿透</span>
+                    </label>
+                </div>
+            </div>
+
+            <div class="push-group-head">
+                <span>日常气象与实况</span>
+                <span class="push-group-hint">点击「设置」展开通知等级与专属参数</span>
+            </div>
+            <div class="push-module-grid">
+                <!-- 1. 城市常驻实时天气卡 -->
+                <div class="push-module-card" data-module-key="live">
+                    <div class="push-mod-head">
+                        <span class="list-row-icon accent">
+                            <svg class="aui-icon sm" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                        </span>
+                        <div class="push-mod-info">
+                            <div class="push-mod-title">城市常驻实时天气卡</div>
+                            <div class="push-mod-channel mono">weather/live · 实时看板</div>
+                        </div>
+                        <label class="switch"><input type="checkbox" id="poster-en-live" checked><span class="slider"></span></label>
+                    </div>
+                    <div class="push-mod-desc">核心指标 + 24h 火花线 + 7 天温差条 + GFS 区域图原地静默更新</div>
+                    <div class="push-mod-foot">
+                        <span class="push-mod-badge" data-mod-level-badge="live">智能等级</span>
+                        <div class="push-mod-actions">
+                            <button type="button" class="action-btn push-cfg-btn" data-toggle-drawer>设置 ▾</button>
+                            <button type="button" class="action-btn push-try-btn" data-poster-push="live_card">试推</button>
+                        </div>
+                    </div>
+                    <div class="push-mod-drawer">
+                        <label class="push-kv-row">
+                            <span>推送通知等级</span>
+                            <select class="form-control push-select" data-mod-level="live">
+                                <option value="auto">智能（默认）</option>
+                                <option value="passive">静默（无弹窗）</option>
+                                <option value="active">普通通知</option>
+                                <option value="timeSensitive">时效通知</option>
+                                <option value="critical">紧急穿透</option>
+                            </select>
+                        </label>
+                        <label class="push-kv-row">
+                            <span>推送时间段</span>
+                            <select class="form-control push-select" data-mod-win-mode="live">
+                                <option value="inherit">跟随全局</option>
+                                <option value="custom">自定义时段</option>
+                                <option value="always">全天 24h</option>
+                            </select>
+                        </label>
+                        <div class="push-kv-row push-mod-custom-win" data-mod-win-box="live">
+                            <span>允许时段</span>
+                            <div class="push-time-range">
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-start="live" value="07:00">
+                                <span class="push-time-sep">~</span>
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-end="live" value="22:30">
+                            </div>
+                        </div>
+                        <label class="push-kv-row">
+                            <span>定时静默刷新</span>
+                            <span class="switch switch-sm"><input type="checkbox" data-mod-silent="live" checked><span class="slider"></span></span>
+                        </label>
+                        <label class="push-kv-row">
+                            <span>同步 iOS 小组件 / 灵动岛</span>
+                            <span class="switch switch-sm"><input type="checkbox" id="poster-en-progress" checked><span class="slider"></span></span>
+                        </label>
+                        <label class="push-kv-row">
+                            <span>静默刷新间隔 (分)</span>
+                            <input type="number" class="form-control mono push-mini-input" id="poster-live-interval" min="10" max="360" value="30">
+                        </label>
+                    </div>
+                </div>
+
+                <!-- 2. 每日早晚天气简报 -->
+                <div class="push-module-card" data-module-key="brief">
+                    <div class="push-mod-head">
+                        <span class="list-row-icon warning">
+                            <svg class="aui-icon sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2"/></svg>
+                        </span>
+                        <div class="push-mod-info">
+                            <div class="push-mod-title">每日早晚天气简报</div>
+                            <div class="push-mod-channel mono">weather/brief · 定时归档简报</div>
+                        </div>
+                        <label class="switch"><input type="checkbox" id="poster-en-brief" checked><span class="slider"></span></label>
+                    </div>
+                    <div class="push-mod-desc">锁屏等值线大图 + 关键时段演变 + 7 日 Markdown 表与一键复制</div>
+                    <div class="push-mod-foot">
+                        <span class="push-mod-badge" data-mod-level-badge="brief">智能等级</span>
+                        <div class="push-mod-actions">
+                            <button type="button" class="action-btn push-cfg-btn" data-toggle-drawer>设置 ▾</button>
+                            <button type="button" class="action-btn push-try-btn" data-poster-push="daily_brief">试推</button>
+                        </div>
+                    </div>
+                    <div class="push-mod-drawer">
+                        <label class="push-kv-row">
+                            <span>推送通知等级</span>
+                            <select class="form-control push-select" data-mod-level="brief">
+                                <option value="auto">智能（默认）</option>
+                                <option value="passive">静默（无弹窗）</option>
+                                <option value="active">普通通知</option>
+                                <option value="timeSensitive">时效通知</option>
+                                <option value="critical">紧急穿透</option>
+                            </select>
+                        </label>
+                        <label class="push-kv-row">
+                            <span>推送时间段</span>
+                            <select class="form-control push-select" data-mod-win-mode="brief">
+                                <option value="inherit">跟随全局</option>
+                                <option value="custom">自定义时段</option>
+                                <option value="always">全天 24h</option>
+                            </select>
+                        </label>
+                        <div class="push-kv-row push-mod-custom-win" data-mod-win-box="brief">
+                            <span>允许时段</span>
+                            <div class="push-time-range">
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-start="brief" value="07:00">
+                                <span class="push-time-sep">~</span>
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-end="brief" value="22:30">
+                            </div>
+                        </div>
+                        <label class="push-kv-row">
+                            <span>早安简报时间</span>
+                            <input type="time" class="form-control mono push-time-input" id="poster-morning-time" value="07:30">
+                        </label>
+                        <label class="push-kv-row">
+                            <span>晚间简报时间</span>
+                            <input type="time" class="form-control mono push-time-input" id="poster-evening-time" value="20:00">
+                        </label>
+                    </div>
+                </div>
+
+                <!-- 3. NOAA GFS 新周期快报 -->
+                <div class="push-module-card" data-module-key="gfs">
+                    <div class="push-mod-head">
+                        <span class="list-row-icon teal">
+                            <svg class="aui-icon sm" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+                        </span>
+                        <div class="push-mod-info">
+                            <div class="push-mod-title">NOAA GFS 新周期快报</div>
+                            <div class="push-mod-channel mono">weather/gfs · 每日4次起报更新</div>
+                        </div>
+                        <label class="switch"><input type="checkbox" id="poster-en-gfs" checked><span class="slider"></span></label>
+                    </div>
+                    <div class="push-mod-desc">新起报周期完成后原地刷新多订阅城 72h 对比与全球气象极值</div>
+                    <div class="push-mod-foot">
+                        <span class="push-mod-badge" data-mod-level-badge="gfs">智能等级</span>
+                        <div class="push-mod-actions">
+                            <button type="button" class="action-btn push-cfg-btn" data-toggle-drawer>设置 ▾</button>
+                            <button type="button" class="action-btn push-try-btn" data-poster-push="gfs_bulletin">试推</button>
+                        </div>
+                    </div>
+                    <div class="push-mod-drawer">
+                        <label class="push-kv-row">
+                            <span>推送通知等级</span>
+                            <select class="form-control push-select" data-mod-level="gfs">
+                                <option value="auto">智能（默认）</option>
+                                <option value="passive">静默（无弹窗）</option>
+                                <option value="active">普通通知</option>
+                                <option value="timeSensitive">时效通知</option>
+                                <option value="critical">紧急穿透</option>
+                            </select>
+                        </label>
+                        <label class="push-kv-row">
+                            <span>推送时间段</span>
+                            <select class="form-control push-select" data-mod-win-mode="gfs">
+                                <option value="inherit">跟随全局</option>
+                                <option value="custom">自定义时段</option>
+                                <option value="always">全天 24h</option>
+                            </select>
+                        </label>
+                        <div class="push-kv-row push-mod-custom-win" data-mod-win-box="gfs">
+                            <span>允许时段</span>
+                            <div class="push-time-range">
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-start="gfs" value="07:00">
+                                <span class="push-time-sep">~</span>
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-end="gfs" value="22:30">
+                            </div>
+                        </div>
+                        <label class="push-kv-row">
+                            <span>新周期自动静默更新</span>
+                            <span class="switch switch-sm"><input type="checkbox" data-mod-silent="gfs" checked><span class="slider"></span></span>
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            <div class="push-group-head">
+                <span>灾害预警与过程追踪</span>
+                <span class="push-group-hint">临近自动加密刷新，解除后自动收敛</span>
+            </div>
+            <div class="push-module-grid">
+                <!-- 4. 短临极端 / 突变天气预警 -->
+                <div class="push-module-card" data-module-key="alert">
+                    <div class="push-mod-head">
+                        <span class="list-row-icon danger">
+                            <svg class="aui-icon sm" viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                        </span>
+                        <div class="push-mod-info">
+                            <div class="push-mod-title">短临极端 / 突变天气预警</div>
+                            <div class="push-mod-channel mono">weather/alert · 国标分级进程卡</div>
+                        </div>
+                        <label class="switch"><input type="checkbox" id="poster-en-alerts" checked><span class="slider"></span></label>
+                    </div>
+                    <div class="push-mod-desc">雨雪 / 寒潮 / 大风 / 冻雨 / 大雾 / 强对流冰雹 / 沙尘 / 回南天 / 彩虹，解除自动收尾</div>
+                    <div class="push-mod-foot">
+                        <span class="push-mod-badge danger" data-mod-level-badge="alert">智能等级</span>
+                        <div class="push-mod-actions">
+                            <button type="button" class="action-btn push-cfg-btn" data-toggle-drawer>设置 ▾</button>
+                            <button type="button" class="action-btn push-try-btn" data-poster-push="alert_test">演练</button>
+                        </div>
+                    </div>
+                    <div class="push-mod-drawer">
+                        <label class="push-kv-row">
+                            <span>推送通知等级</span>
+                            <select class="form-control push-select" data-mod-level="alert">
+                                <option value="auto">智能（按国标分级）</option>
+                                <option value="passive">静默（无弹窗）</option>
+                                <option value="active">普通通知</option>
+                                <option value="timeSensitive">时效通知</option>
+                                <option value="critical">紧急穿透</option>
+                            </select>
+                        </label>
+                        <label class="push-kv-row">
+                            <span>推送时间段</span>
+                            <select class="form-control push-select" data-mod-win-mode="alert">
+                                <option value="inherit">跟随全局</option>
+                                <option value="custom">自定义时段</option>
+                                <option value="always">全天 24h</option>
+                            </select>
+                        </label>
+                        <div class="push-kv-row push-mod-custom-win" data-mod-win-box="alert">
+                            <span>允许时段</span>
+                            <div class="push-time-range">
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-start="alert" value="07:00">
+                                <span class="push-time-sep">~</span>
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-end="alert" value="22:30">
+                            </div>
+                        </div>
+                        <label class="push-kv-row">
+                            <span>持续期每 30m 静默刷新</span>
+                            <span class="switch switch-sm"><input type="checkbox" data-mod-silent="alert" checked><span class="slider"></span></span>
+                        </label>
+                        <label class="push-kv-row"><span>48h 降雪触发 (cm)</span><input type="number" step="0.5" class="form-control mono push-mini-input" id="poster-th-snow" value="2.0"></label>
+                        <label class="push-kv-row"><span>24h 降雨触发 (mm)</span><input type="number" step="1" class="form-control mono push-mini-input" id="poster-th-rain" value="15"></label>
+                        <label class="push-kv-row"><span>24h 降温触发 (°C)</span><input type="number" step="1" class="form-control mono push-mini-input" id="poster-th-drop" value="8"></label>
+                        <label class="push-kv-row"><span>最大阵风触发 (m/s)</span><input type="number" step="1" class="form-control mono push-mini-input" id="poster-th-wind" value="12"></label>
+                        <label class="push-kv-row"><span>空气污染触发 (AQI)</span><input type="number" step="10" class="form-control mono push-mini-input" id="poster-th-aqi" value="150"></label>
+                        <label class="push-kv-row"><span>强对流 CAPE (J/kg)</span><input type="number" step="100" class="form-control mono push-mini-input" id="poster-th-cape" value="1500"></label>
+                        <label class="push-kv-row"><span>沙尘浓度触发 (μg/m³)</span><input type="number" step="20" class="form-control mono push-mini-input" id="poster-th-dust" value="150"></label>
+                    </div>
+                </div>
+
+                <!-- 5. 15 天恶劣天气过程跟踪 -->
+                <div class="push-module-card" data-module-key="storm">
+                    <div class="push-mod-head">
+                        <span class="list-row-icon indigo">
+                            <svg class="aui-icon sm" viewBox="0 0 24 24"><path d="M12 2v20M4.93 4.93l14.14 14.14M2 12h20M4.93 19.07L19.07 4.93"/></svg>
+                        </span>
+                        <div class="push-mod-info">
+                            <div class="push-mod-title">15 天恶劣天气过程跟踪</div>
+                            <div class="push-mod-channel mono">weather/storm · 双模式逐3h</div>
+                        </div>
+                        <label class="switch"><input type="checkbox" id="poster-en-storm" checked><span class="slider"></span></label>
+                    </div>
+                    <div class="push-mod-desc">GFS + ECMWF 双模式逐 3h 跟踪，含每 3h 积雪深度演变与双模式分歧研判</div>
+                    <div class="push-mod-foot">
+                        <span class="push-mod-badge indigo" data-mod-level-badge="storm">智能等级</span>
+                        <div class="push-mod-actions">
+                            <button type="button" class="action-btn push-cfg-btn" data-toggle-drawer>设置 ▾</button>
+                            <button type="button" class="action-btn push-try-btn" data-poster-push="storm_tracker">扫描</button>
+                        </div>
+                    </div>
+                    <div class="push-mod-drawer">
+                        <label class="push-kv-row">
+                            <span>推送通知等级</span>
+                            <select class="form-control push-select" data-mod-level="storm">
+                                <option value="auto">智能（按过程等级）</option>
+                                <option value="passive">静默（无弹窗）</option>
+                                <option value="active">普通通知</option>
+                                <option value="timeSensitive">时效通知</option>
+                                <option value="critical">紧急穿透</option>
+                            </select>
+                        </label>
+                        <label class="push-kv-row">
+                            <span>推送时间段</span>
+                            <select class="form-control push-select" data-mod-win-mode="storm">
+                                <option value="inherit">跟随全局</option>
+                                <option value="custom">自定义时段</option>
+                                <option value="always">全天 24h</option>
+                            </select>
+                        </label>
+                        <div class="push-kv-row push-mod-custom-win" data-mod-win-box="storm">
+                            <span>允许时段</span>
+                            <div class="push-time-range">
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-start="storm" value="07:00">
+                                <span class="push-time-sep">~</span>
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-end="storm" value="22:30">
+                            </div>
+                        </div>
+                        <label class="push-kv-row">
+                            <span>临近 24h 加密至 1h 刷新</span>
+                            <span class="switch switch-sm"><input type="checkbox" data-mod-silent="storm" checked><span class="slider"></span></span>
+                        </label>
+                        <label class="push-kv-row"><span>常规扫描周期 (小时)</span><input type="number" class="form-control mono push-mini-input" id="poster-storm-hours" min="1" max="24" value="3"></label>
+                        <label class="push-kv-row"><span>过程降雪阈值 (cm)</span><input type="number" step="0.5" class="form-control mono push-mini-input" id="poster-storm-snow" value="3.0"></label>
+                        <label class="push-kv-row"><span>过程降雨阈值 (mm)</span><input type="number" step="5" class="form-control mono push-mini-input" id="poster-storm-rain" value="35"></label>
+                        <label class="push-kv-row"><span>48h 降温阈值 (°C)</span><input type="number" step="1" class="form-control mono push-mini-input" id="poster-storm-cold" value="10"></label>
+                        <label class="push-kv-row"><span>过程最大阵风 (m/s)</span><input type="number" step="1" class="form-control mono push-mini-input" id="poster-storm-wind" value="14"></label>
+                    </div>
+                </div>
+
+                <!-- 6. 西北太平洋台风追踪 -->
+                <div class="push-module-card" data-module-key="typhoon">
+                    <div class="push-mod-head">
+                        <span class="list-row-icon danger">
+                            <svg class="aui-icon sm" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/><circle cx="12" cy="12" r="3"/></svg>
+                        </span>
+                        <div class="push-mod-info">
+                            <div class="push-mod-title">西北太平洋台风追踪</div>
+                            <div class="push-mod-channel mono">weather/storm · 四海区监测</div>
+                        </div>
+                        <label class="switch"><input type="checkbox" id="poster-en-typhoon" checked><span class="slider"></span></label>
+                    </div>
+                    <div class="push-mod-desc">四海区实时监测 + 距订阅城直线距离，进入警戒圈自动加密追踪</div>
+                    <div class="push-mod-foot">
+                        <span class="push-mod-badge" data-mod-level-badge="typhoon">智能等级</span>
+                        <div class="push-mod-actions">
+                            <button type="button" class="action-btn push-cfg-btn" data-toggle-drawer>设置 ▾</button>
+                            <button type="button" class="action-btn push-try-btn" data-poster-push="typhoon">试推</button>
+                        </div>
+                    </div>
+                    <div class="push-mod-drawer">
+                        <label class="push-kv-row">
+                            <span>推送通知等级</span>
+                            <select class="form-control push-select" data-mod-level="typhoon">
+                                <option value="auto">智能（按距离分级）</option>
+                                <option value="passive">静默（无弹窗）</option>
+                                <option value="active">普通通知</option>
+                                <option value="timeSensitive">时效通知</option>
+                                <option value="critical">紧急穿透</option>
+                            </select>
+                        </label>
+                        <label class="push-kv-row">
+                            <span>推送时间段</span>
+                            <select class="form-control push-select" data-mod-win-mode="typhoon">
+                                <option value="inherit">跟随全局</option>
+                                <option value="custom">自定义时段</option>
+                                <option value="always">全天 24h</option>
+                            </select>
+                        </label>
+                        <div class="push-kv-row push-mod-custom-win" data-mod-win-box="typhoon">
+                            <span>允许时段</span>
+                            <div class="push-time-range">
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-start="typhoon" value="07:00">
+                                <span class="push-time-sep">~</span>
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-end="typhoon" value="22:30">
+                            </div>
+                        </div>
+                        <label class="push-kv-row">
+                            <span>警戒期每 60m 静默刷新</span>
+                            <span class="switch switch-sm"><input type="checkbox" data-mod-silent="typhoon" checked><span class="slider"></span></span>
+                        </label>
+                        <label class="push-kv-row"><span>警戒触发半径 (km)</span><input type="number" step="100" min="300" max="3000" class="form-control mono push-mini-input" id="poster-typhoon-km" value="1500"></label>
+                    </div>
+                </div>
+
+                <!-- 7. 地震速报与港澳台实时活动 -->
+                <div class="push-module-card" data-module-key="quake">
+                    <div class="push-mod-head">
+                        <span class="list-row-icon danger">
+                            <svg class="aui-icon sm" viewBox="0 0 24 24"><polyline points="2 12 6 12 9 4 13 20 16 12 22 12"/></svg>
+                        </span>
+                        <div class="push-mod-info">
+                            <div class="push-mod-title">地震速报与港澳台实时活动</div>
+                            <div class="push-mod-channel mono">weather/quake · CENC + USGS 双源</div>
+                        </div>
+                        <label class="switch"><input type="checkbox" id="poster-en-quake" checked><span class="slider"></span></label>
+                    </div>
+                    <div class="push-mod-desc">每 2 分钟巡检中国大陆及港澳台实时地震活动与全球强震，含距本地距离与预估烈度</div>
+                    <div class="push-mod-foot">
+                        <span class="push-mod-badge danger" data-mod-level-badge="quake">智能等级 · 全天</span>
+                        <div class="push-mod-actions">
+                            <button type="button" class="action-btn push-cfg-btn" data-toggle-drawer>设置 ▾</button>
+                            <button type="button" class="action-btn push-try-btn" data-poster-push="quake">试推</button>
+                        </div>
+                    </div>
+                    <div class="push-mod-drawer">
+                        <label class="push-kv-row">
+                            <span>推送通知等级</span>
+                            <select class="form-control push-select" data-mod-level="quake">
+                                <option value="auto">智能（强震/近震紧急）</option>
+                                <option value="passive">静默（无弹窗）</option>
+                                <option value="active">普通通知</option>
+                                <option value="timeSensitive">时效通知</option>
+                                <option value="critical">紧急穿透</option>
+                            </select>
+                        </label>
+                        <label class="push-kv-row">
+                            <span>推送时间段</span>
+                            <select class="form-control push-select" data-mod-win-mode="quake">
+                                <option value="always">全天 24h</option>
+                                <option value="inherit">跟随全局</option>
+                                <option value="custom">自定义时段</option>
+                            </select>
+                        </label>
+                        <div class="push-kv-row push-mod-custom-win" data-mod-win-box="quake">
+                            <span>允许时段</span>
+                            <div class="push-time-range">
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-start="quake" value="00:00">
+                                <span class="push-time-sep">~</span>
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-end="quake" value="23:59">
+                            </div>
+                        </div>
+                        <label class="push-kv-row">
+                            <span>港澳台新震静默刷新看板</span>
+                            <span class="switch switch-sm"><input type="checkbox" data-mod-silent="quake" checked><span class="slider"></span></span>
+                        </label>
+                        <label class="push-kv-row"><span>中国(含港澳台)推送震级</span><input type="number" step="0.1" min="2.0" max="8.0" class="form-control mono push-mini-input" id="poster-quake-cn-mag" value="4.5"></label>
+                        <label class="push-kv-row"><span>本地关注半径 (km)</span><input type="number" step="50" min="50" max="2000" class="form-control mono push-mini-input" id="poster-quake-local-km" value="500"></label>
+                        <label class="push-kv-row"><span>本地半径推送震级</span><input type="number" step="0.1" min="1.5" max="7.0" class="form-control mono push-mini-input" id="poster-quake-local-mag" value="3.0"></label>
+                        <label class="push-kv-row"><span>全球强震推送震级</span><input type="number" step="0.1" min="4.5" max="9.0" class="form-control mono push-mini-input" id="poster-quake-global-mag" value="6.5"></label>
+                    </div>
+                </div>
+            </div>
+
+            <div class="push-group-head">
+                <span>天文与自然奇观</span>
+                <span class="push-group-hint">本地指数 + 全国 Top 5 · 观赏后自动隐藏</span>
+            </div>
+            <div class="push-module-grid">
+                <!-- 7. 朝霞 / 晚霞出片提醒 -->
+                <div class="push-module-card" data-module-key="glow">
+                    <div class="push-mod-head">
+                        <span class="list-row-icon warning">
+                            <svg class="aui-icon sm" viewBox="0 0 24 24"><path d="M17 18a5 5 0 0 0-10 0"/><line x1="12" y1="9" x2="12" y2="2"/><line x1="4.22" y1="10.22" x2="5.64" y2="11.64"/><line x1="1" y1="18" x2="3" y2="18"/><line x1="21" y1="18" x2="23" y2="18"/><line x1="18.36" y1="11.64" x2="19.78" y2="10.22"/><line x1="23" y1="22" x2="1" y2="22"/></svg>
+                        </span>
+                        <div class="push-mod-info">
+                            <div class="push-mod-title">朝霞 / 晚霞出片提醒</div>
+                            <div class="push-mod-channel mono">weather/glow · 本地 + 全国Top5</div>
+                        </div>
+                        <label class="switch"><input type="checkbox" id="poster-en-glow" checked><span class="slider"></span></label>
+                    </div>
+                    <div class="push-mod-desc">高/中/低云光路 + AOD 气溶胶通透度 + 全国 12 大地标火烧云 Top 5</div>
+                    <div class="push-mod-foot">
+                        <span class="push-mod-badge warning" data-mod-level-badge="glow">智能等级</span>
+                        <div class="push-mod-actions">
+                            <button type="button" class="action-btn push-cfg-btn" data-toggle-drawer>设置 ▾</button>
+                            <button type="button" class="action-btn push-try-btn" data-poster-push="glow">试推</button>
+                        </div>
+                    </div>
+                    <div class="push-mod-drawer">
+                        <label class="push-kv-row">
+                            <span>推送通知等级</span>
+                            <select class="form-control push-select" data-mod-level="glow">
+                                <option value="auto">智能（≥85分时效）</option>
+                                <option value="passive">静默（无弹窗）</option>
+                                <option value="active">普通通知</option>
+                                <option value="timeSensitive">时效通知</option>
+                                <option value="critical">紧急穿透</option>
+                            </select>
+                        </label>
+                        <label class="push-kv-row">
+                            <span>推送时间段</span>
+                            <select class="form-control push-select" data-mod-win-mode="glow">
+                                <option value="inherit">跟随全局</option>
+                                <option value="custom">自定义时段</option>
+                                <option value="always">全天 24h</option>
+                            </select>
+                        </label>
+                        <div class="push-kv-row push-mod-custom-win" data-mod-win-box="glow">
+                            <span>允许时段</span>
+                            <div class="push-time-range">
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-start="glow" value="06:00">
+                                <span class="push-time-sep">~</span>
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-end="glow" value="21:30">
+                            </div>
+                        </div>
+                        <label class="push-kv-row">
+                            <span>观赏窗每 15m 静默刷新</span>
+                            <span class="switch switch-sm"><input type="checkbox" data-mod-silent="glow" checked><span class="slider"></span></span>
+                        </label>
+                        <label class="push-kv-row"><span>出片触发评分 (分)</span><input type="number" class="form-control mono push-mini-input" id="poster-glow-threshold" min="30" max="95" value="70"></label>
+                        <label class="push-kv-row"><span>晚霞提前提醒 (分)</span><input type="number" step="10" class="form-control mono push-mini-input" id="poster-glow-lead" min="30" max="180" value="90"></label>
+                    </div>
+                </div>
+
+                <!-- 8. 流星雨 / 观星 / 稀缺天象 -->
+                <div class="push-module-card" data-module-key="astro">
+                    <div class="push-mod-head">
+                        <span class="list-row-icon indigo">
+                            <svg class="aui-icon sm" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></svg>
+                        </span>
+                        <div class="push-mod-info">
+                            <div class="push-mod-title">流星雨 / 观星 / 稀缺天象</div>
+                            <div class="push-mod-channel mono">weather/astro · 本地 + 全国Top5</div>
+                        </div>
+                        <label class="switch"><input type="checkbox" id="poster-en-astro" checked><span class="slider"></span></label>
+                    </div>
+                    <div class="push-mod-desc">IMO 流星雨 + 月相 + 银河银心 + 日月食/冲日 + 全国 12 大暗空圣地 Top 5</div>
+                    <div class="push-mod-foot">
+                        <span class="push-mod-badge indigo" data-mod-level-badge="astro">智能等级</span>
+                        <div class="push-mod-actions">
+                            <button type="button" class="action-btn push-cfg-btn" data-toggle-drawer>设置 ▾</button>
+                            <button type="button" class="action-btn push-try-btn" data-poster-push="astro">试推</button>
+                        </div>
+                    </div>
+                    <div class="push-mod-drawer">
+                        <label class="push-kv-row">
+                            <span>推送通知等级</span>
+                            <select class="form-control push-select" data-mod-level="astro">
+                                <option value="auto">智能（极大/高分时效）</option>
+                                <option value="passive">静默（无弹窗）</option>
+                                <option value="active">普通通知</option>
+                                <option value="timeSensitive">时效通知</option>
+                                <option value="critical">紧急穿透</option>
+                            </select>
+                        </label>
+                        <label class="push-kv-row">
+                            <span>推送时间段</span>
+                            <select class="form-control push-select" data-mod-win-mode="astro">
+                                <option value="inherit">跟随全局</option>
+                                <option value="custom">自定义时段</option>
+                                <option value="always">全天 24h</option>
+                            </select>
+                        </label>
+                        <div class="push-kv-row push-mod-custom-win" data-mod-win-box="astro">
+                            <span>允许时段</span>
+                            <div class="push-time-range">
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-start="astro" value="18:00">
+                                <span class="push-time-sep">~</span>
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-end="astro" value="05:00">
+                            </div>
+                        </div>
+                        <label class="push-kv-row">
+                            <span>夜间每 60m 静默刷新</span>
+                            <span class="switch switch-sm"><input type="checkbox" data-mod-silent="astro" checked><span class="slider"></span></span>
+                        </label>
+                        <label class="push-kv-row"><span>观星触发评分 (分)</span><input type="number" class="form-control mono push-mini-input" id="poster-astro-threshold" min="30" max="95" value="75"></label>
+                        <label class="push-kv-row"><span>每晚评估时刻</span><input type="time" class="form-control mono push-time-input" id="poster-astro-time" value="19:30"></label>
+                    </div>
+                </div>
+
+                <!-- 9. 天宫 CSS & ISS 空间站过境 -->
+                <div class="push-module-card" data-module-key="station">
+                    <div class="push-mod-head">
+                        <span class="list-row-icon indigo">
+                            <svg class="aui-icon sm" viewBox="0 0 24 24"><path d="M13 7L9 3 5 7l4 4"/><path d="m17 11 4 4-4 4-4-4"/><path d="m8 12 4 4 6-6-4-4Z"/></svg>
+                        </span>
+                        <div class="push-mod-info">
+                            <div class="push-mod-title">天宫 CSS &amp; ISS 空间站过境</div>
+                            <div class="push-mod-channel mono">weather/astro · 本地 + 国内48h</div>
+                        </div>
+                        <label class="switch"><input type="checkbox" id="poster-en-station" checked><span class="slider"></span></label>
+                    </div>
+                    <div class="push-mod-desc">本地三段轨迹图解 + 拍摄参数 + 天宫与 ISS 未来 48h 过境国内 12 城时刻表</div>
+                    <div class="push-mod-foot">
+                        <span class="push-mod-badge indigo" data-mod-level-badge="station">智能等级</span>
+                        <div class="push-mod-actions">
+                            <button type="button" class="action-btn push-cfg-btn" data-toggle-drawer>设置 ▾</button>
+                            <button type="button" class="action-btn push-try-btn" data-poster-push="station">试推</button>
+                        </div>
+                    </div>
+                    <div class="push-mod-drawer">
+                        <label class="push-kv-row">
+                            <span>推送通知等级</span>
+                            <select class="form-control push-select" data-mod-level="station">
+                                <option value="auto">智能（≥50°时效）</option>
+                                <option value="passive">静默（无弹窗）</option>
+                                <option value="active">普通通知</option>
+                                <option value="timeSensitive">时效通知</option>
+                                <option value="critical">紧急穿透</option>
+                            </select>
+                        </label>
+                        <label class="push-kv-row">
+                            <span>推送时间段</span>
+                            <select class="form-control push-select" data-mod-win-mode="station">
+                                <option value="inherit">跟随全局</option>
+                                <option value="custom">自定义时段</option>
+                                <option value="always">全天 24h</option>
+                            </select>
+                        </label>
+                        <div class="push-kv-row push-mod-custom-win" data-mod-win-box="station">
+                            <span>允许时段</span>
+                            <div class="push-time-range">
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-start="station" value="17:00">
+                                <span class="push-time-sep">~</span>
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-end="station" value="07:00">
+                            </div>
+                        </div>
+                        <label class="push-kv-row">
+                            <span>过境前每 15m 静默刷新</span>
+                            <span class="switch switch-sm"><input type="checkbox" data-mod-silent="station" checked><span class="slider"></span></span>
+                        </label>
+                        <label class="push-kv-row"><span>最小过顶仰角 (°)</span><input type="number" class="form-control mono push-mini-input" id="poster-station-elev" min="15" max="75" value="35"></label>
+                    </div>
+                </div>
+
+                <!-- 10. 地磁暴 / 极光 + 太阳耀斑 -->
+                <div class="push-module-card" data-module-key="aurora">
+                    <div class="push-mod-head">
+                        <span class="list-row-icon teal">
+                            <svg class="aui-icon sm" viewBox="0 0 24 24"><path d="M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5Z"/></svg>
+                        </span>
+                        <div class="push-mod-info">
+                            <div class="push-mod-title">地磁暴 / 极光 + 太阳耀斑</div>
+                            <div class="push-mod-channel mono">weather/aurora · NOAA R/S/G</div>
+                        </div>
+                        <label class="switch"><input type="checkbox" id="poster-en-aurora" checked><span class="slider"></span></label>
+                    </div>
+                    <div class="push-mod-desc">NOAA R/S/G 三维空间天气 + 24h Kp 走势 + X 级耀斑前置预警 + 全国极光 Top 5</div>
+                    <div class="push-mod-foot">
+                        <span class="push-mod-badge teal" data-mod-level-badge="aurora">智能等级</span>
+                        <div class="push-mod-actions">
+                            <button type="button" class="action-btn push-cfg-btn" data-toggle-drawer>设置 ▾</button>
+                            <button type="button" class="action-btn push-try-btn" data-poster-push="aurora">试推</button>
+                        </div>
+                    </div>
+                    <div class="push-mod-drawer">
+                        <label class="push-kv-row">
+                            <span>推送通知等级</span>
+                            <select class="form-control push-select" data-mod-level="aurora">
+                                <option value="auto">智能（G4+紧急）</option>
+                                <option value="passive">静默（无弹窗）</option>
+                                <option value="active">普通通知</option>
+                                <option value="timeSensitive">时效通知</option>
+                                <option value="critical">紧急穿透</option>
+                            </select>
+                        </label>
+                        <label class="push-kv-row">
+                            <span>推送时间段</span>
+                            <select class="form-control push-select" data-mod-win-mode="aurora">
+                                <option value="inherit">跟随全局</option>
+                                <option value="custom">自定义时段</option>
+                                <option value="always">全天 24h</option>
+                            </select>
+                        </label>
+                        <div class="push-kv-row push-mod-custom-win" data-mod-win-box="aurora">
+                            <span>允许时段</span>
+                            <div class="push-time-range">
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-start="aurora" value="18:00">
+                                <span class="push-time-sep">~</span>
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-end="aurora" value="06:00">
+                            </div>
+                        </div>
+                        <label class="push-kv-row">
+                            <span>活跃期每 30m 静默刷新</span>
+                            <span class="switch switch-sm"><input type="checkbox" data-mod-silent="aurora" checked><span class="slider"></span></span>
+                        </label>
+                        <label class="push-kv-row"><span>触发地磁阈值 (Kp)</span><input type="number" step="0.5" class="form-control mono push-mini-input" id="poster-aurora-kp" min="4" max="9" value="6.0"></label>
+                    </div>
+                </div>
+
+                <!-- 11. 全国奇观榜（云海/金山/雾凇） -->
+                <div class="push-module-card" data-module-key="scenic">
+                    <div class="push-mod-head">
+                        <span class="list-row-icon purple">
+                            <svg class="aui-icon sm" viewBox="0 0 24 24"><path d="M3 20h18L14 6l-4 7-2.5-3.5L3 20z"/></svg>
+                        </span>
+                        <div class="push-mod-info">
+                            <div class="push-mod-title">全国奇观榜（云海/金山/雾凇）</div>
+                            <div class="push-mod-channel mono">weather/scenic · 本地 + 4组Top5</div>
+                        </div>
+                        <label class="switch"><input type="checkbox" id="poster-en-scenic" checked><span class="slider"></span></label>
+                    </div>
+                    <div class="push-mod-desc">订阅城本地指数 + 最近优选名山 + 全国高山云海、日照金山、雾凇与赏雪 Top 5</div>
+                    <div class="push-mod-foot">
+                        <span class="push-mod-badge purple" data-mod-level-badge="scenic">智能等级</span>
+                        <div class="push-mod-actions">
+                            <button type="button" class="action-btn push-cfg-btn" data-toggle-drawer>设置 ▾</button>
+                            <button type="button" class="action-btn push-try-btn" data-poster-push="scenic">试推</button>
+                        </div>
+                    </div>
+                    <div class="push-mod-drawer">
+                        <label class="push-kv-row">
+                            <span>推送通知等级</span>
+                            <select class="form-control push-select" data-mod-level="scenic">
+                                <option value="auto">智能（默认）</option>
+                                <option value="passive">静默（无弹窗）</option>
+                                <option value="active">普通通知</option>
+                                <option value="timeSensitive">时效通知</option>
+                                <option value="critical">紧急穿透</option>
+                            </select>
+                        </label>
+                        <label class="push-kv-row">
+                            <span>推送时间段</span>
+                            <select class="form-control push-select" data-mod-win-mode="scenic">
+                                <option value="inherit">跟随全局</option>
+                                <option value="custom">自定义时段</option>
+                                <option value="always">全天 24h</option>
+                            </select>
+                        </label>
+                        <div class="push-kv-row push-mod-custom-win" data-mod-win-box="scenic">
+                            <span>允许时段</span>
+                            <div class="push-time-range">
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-start="scenic" value="05:00">
+                                <span class="push-time-sep">~</span>
+                                <input type="time" class="form-control mono push-time-input" data-mod-win-end="scenic" value="21:30">
+                            </div>
+                        </div>
+                        <label class="push-kv-row">
+                            <span>次晨 05:30/07:00 静默刷新</span>
+                            <span class="switch switch-sm"><input type="checkbox" data-mod-silent="scenic" checked><span class="slider"></span></span>
+                        </label>
+                        <label class="push-kv-row"><span>奇观触发评分 (分)</span><input type="number" class="form-control mono push-mini-input" id="poster-scenic-threshold" min="30" max="95" value="70"></label>
+                        <label class="push-kv-row"><span>每晚评估时刻</span><input type="time" class="form-control mono push-time-input" id="poster-scenic-time" value="20:15"></label>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- TAB 2: 连接配置与推送日志 -->
+        <div class="push-tab-panel" data-push-panel="connect">
+            <div class="card">
+                <div class="card-header">
+                    <div class="card-title">Poster 服务连接与频道路由</div>
+                    <span class="tag neutral">poster.push.v1</span>
+                </div>
+                <div class="form-grid" style="margin-bottom:14px;">
+                    <div class="form-group" style="margin-bottom:0;">
+                        <label class="form-label">Poster 服务地址</label>
+                        <input type="url" class="form-control mono" id="poster-server-url" placeholder="https://poster.example.com">
+                    </div>
+                    <div class="form-group" style="margin-bottom:0;">
+                        <label class="form-label">推送密钥 (pst_...)</label>
+                        <input type="password" class="form-control mono" id="poster-push-key" placeholder="留空保持已存密钥" autocomplete="new-password">
+                    </div>
+                    <div class="form-group" style="margin-bottom:0;">
+                        <label class="form-label">主频道 Slug</label>
+                        <input type="text" class="form-control mono" id="poster-channel" placeholder="weather">
+                    </div>
+                    <div class="form-group" style="margin-bottom:0;">
+                        <label class="form-label">AstroCast 外网回跳地址（可选）</label>
+                        <input type="url" class="form-control mono" id="poster-gfs-url" placeholder="https://weather.example.com">
+                    </div>
+                </div>
+
+                <div class="list-group" style="margin-bottom:0;">
+                    <div class="list-row">
+                        <div class="list-row-main">
+                            <span class="list-row-icon accent">
+                                <svg class="aui-icon sm" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                            </span>
+                            <div>
+                                <div class="list-row-title">按推送类型自动分二级子频道</div>
+                                <div class="list-row-sub">大频道 🌦️ 全球气象 · 自动归类到 8 大独立子频道，互不干扰</div>
+                            </div>
+                        </div>
+                        <label class="switch"><input type="checkbox" id="poster-subchannel-by-type" checked><span class="slider"></span></label>
+                    </div>
+                </div>
+                <div class="push-channel-chips">
+                    <span class="tag neutral">❄️ 恶劣天气</span>
+                    <span class="tag neutral">🌅 朝晚霞</span>
+                    <span class="tag neutral">🌠 天文观星</span>
+                    <span class="tag neutral">🌌 地磁极光</span>
+                    <span class="tag neutral">🏔️ 奇观景观</span>
+                    <span class="tag neutral">🌤️ 实时天气</span>
+                    <span class="tag neutral">⚠️ 天气预警</span>
+                    <span class="tag neutral">🌋 地震速报</span>
+                    <span class="tag neutral">🗓️ 每日简报</span>
+                    <span class="tag neutral">🛰️ GFS 模式</span>
+                </div>
+            </div>
+
+            <div class="card" id="poster-logs-wrap">
+                <div class="card-header">
+                    <div class="card-title">最近推送记录</div>
+                    <span class="val-sub">保留最新 8 条</span>
+                </div>
+                <div class="list-group" id="poster-logs-list" style="margin-bottom:0;">
+                    <div class="list-row"><span class="val-sub">暂无推送记录</span></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="bottom-spacer"></div>
+    </section>
+
+    <!-- ==================== PAGE 5: PREFERENCES & GFS ENGINE ==================== -->
+    <section id="p-settings" class="page">
+        <div class="list-group-header">单位与显示</div>
+        <div class="list-group">
+            <div class="list-row">
+                <div class="list-row-main">
+                    <span class="list-row-icon accent">
+                        <svg class="aui-icon sm" viewBox="0 0 24 24"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
+                    </span>
+                    <div class="list-row-title">温度单位</div>
+                </div>
+                <div class="segmented-control" id="pref-temp-unit">
+                    <button class="segment-btn active" data-val="C">°C</button>
+                    <button class="segment-btn" data-val="F">°F</button>
+                </div>
+            </div>
+
+            <div class="list-row">
+                <div class="list-row-main">
+                    <span class="list-row-icon teal">
+                        <svg class="aui-icon sm" viewBox="0 0 24 24"><path d="M9.59 4.59A2 2 0 1 1 11 8H2m10.59 11.41A2 2 0 1 0 14 16H2m15.73-8.27A2.5 2.5 0 1 1 19.5 12H2"/></svg>
+                    </span>
+                    <div class="list-row-title">风速单位</div>
+                </div>
+                <div class="segmented-control" id="pref-wind-unit">
+                    <button class="segment-btn active" data-val="ms">m/s</button>
+                    <button class="segment-btn" data-val="kmh">km/h</button>
+                    <button class="segment-btn" data-val="kt">kt</button>
+                </div>
+            </div>
+
+            <div class="list-row">
+                <div class="list-row-main">
+                    <span class="list-row-icon indigo">
+                        <svg class="aui-icon sm" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+                    </span>
+                    <div class="list-row-title">热力图层不透明度</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:10px;width:160px;">
+                    <input type="range" class="wx-slider" id="pref-opacity" min="25" max="90" value="78">
+                    <span class="mono" id="pref-opacity-val" style="font-size:12px;min-width:34px;text-align:right;">78%</span>
+                </div>
+            </div>
+
+            <div class="list-row">
+                <div class="list-row-main">
+                    <span class="list-row-icon purple">
+                        <svg class="aui-icon sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></svg>
+                    </span>
+                    <div class="list-row-title">风场粒子密度</div>
+                </div>
+                <div class="segmented-control" id="pref-particles">
+                    <button class="segment-btn" data-val="900">轻</button>
+                    <button class="segment-btn active" data-val="1800">中</button>
+                    <button class="segment-btn" data-val="3000">密</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="list-group-header" id="settings-gfs-section">NOAA GFS 数值模式引擎</div>
         <div class="grid-4">
             <div class="card">
                 <div class="val-sub" style="color: var(--success);">● 当前 GFS 周期</div>
@@ -477,257 +1418,6 @@
             </div>
         </div>
 
-        <div class="bottom-spacer"></div>
-    </section>
-
-    <!-- ==================== PAGE 4: PREFERENCES ==================== -->
-    <section id="p-settings" class="page">
-        <div class="list-group-header">单位与显示</div>
-        <div class="list-group">
-            <div class="list-row">
-                <div class="list-row-main">
-                    <span class="list-row-icon accent">
-                        <svg class="aui-icon sm" viewBox="0 0 24 24"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
-                    </span>
-                    <div class="list-row-title">温度单位</div>
-                </div>
-                <div class="segmented-control" id="pref-temp-unit">
-                    <button class="segment-btn active" data-val="C">°C</button>
-                    <button class="segment-btn" data-val="F">°F</button>
-                </div>
-            </div>
-
-            <div class="list-row">
-                <div class="list-row-main">
-                    <span class="list-row-icon teal">
-                        <svg class="aui-icon sm" viewBox="0 0 24 24"><path d="M9.59 4.59A2 2 0 1 1 11 8H2m10.59 11.41A2 2 0 1 0 14 16H2m15.73-8.27A2.5 2.5 0 1 1 19.5 12H2"/></svg>
-                    </span>
-                    <div class="list-row-title">风速单位</div>
-                </div>
-                <div class="segmented-control" id="pref-wind-unit">
-                    <button class="segment-btn active" data-val="ms">m/s</button>
-                    <button class="segment-btn" data-val="kmh">km/h</button>
-                    <button class="segment-btn" data-val="kt">kt</button>
-                </div>
-            </div>
-
-            <div class="list-row">
-                <div class="list-row-main">
-                    <span class="list-row-icon indigo">
-                        <svg class="aui-icon sm" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
-                    </span>
-                    <div class="list-row-title">热力图层不透明度</div>
-                </div>
-                <div style="display:flex;align-items:center;gap:10px;width:160px;">
-                    <input type="range" class="wx-slider" id="pref-opacity" min="25" max="90" value="68">
-                    <span class="mono" id="pref-opacity-val" style="font-size:12px;min-width:34px;text-align:right;">68%</span>
-                </div>
-            </div>
-
-            <div class="list-row">
-                <div class="list-row-main">
-                    <span class="list-row-icon purple">
-                        <svg class="aui-icon sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></svg>
-                    </span>
-                    <div class="list-row-title">风场粒子密度</div>
-                </div>
-                <div class="segmented-control" id="pref-particles">
-                    <button class="segment-btn" data-val="900">轻</button>
-                    <button class="segment-btn active" data-val="1800">中</button>
-                    <button class="segment-btn" data-val="3000">密</button>
-                </div>
-            </div>
-        </div>
-
-        <div class="list-group-header">Poster 推送中心（poster.push.v1）</div>
-        <div class="card">
-            <div class="card-header">
-                <div class="card-title">服务连接与定时调度</div>
-                <div style="display:flex;align-items:center;gap:10px;">
-                    <span class="tag neutral" id="poster-key-status">未配置</span>
-                    <label class="switch" title="启用后台自动推送">
-                        <input type="checkbox" id="poster-enabled">
-                        <span class="slider"></span>
-                    </label>
-                </div>
-            </div>
-
-            <div class="form-grid" style="margin-bottom:14px;">
-                <div class="form-group" style="margin-bottom:0;">
-                    <label class="form-label">Poster 服务地址</label>
-                    <input type="url" class="form-control mono" id="poster-server-url" placeholder="https://poster.example.com">
-                </div>
-                <div class="form-group" style="margin-bottom:0;">
-                    <label class="form-label">推送密钥 (pst_...)</label>
-                    <input type="password" class="form-control mono" id="poster-push-key" placeholder="留空保持已存密钥" autocomplete="new-password">
-                </div>
-                <div class="form-group" style="margin-bottom:0;">
-                    <label class="form-label">推送频道</label>
-                    <input type="text" class="form-control mono" id="poster-channel" placeholder="weather">
-                </div>
-                <div class="form-group" style="margin-bottom:0;">
-                    <label class="form-label">GFS 外网回跳地址（可选）</label>
-                    <input type="url" class="form-control mono" id="poster-gfs-url" placeholder="https://weather.example.com">
-                </div>
-            </div>
-
-            <div class="list-group" style="margin-bottom:14px;">
-                <div class="list-row">
-                    <div class="list-row-main">
-                        <span class="list-row-icon accent">
-                            <svg class="aui-icon sm" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-                        </span>
-                        <div>
-                            <div class="list-row-title">城市常驻实时天气卡</div>
-                            <div class="list-row-sub">metrics 指标 + 24h 火花线 + 7天温差条 + GFS 区域图原地静默刷新</div>
-                        </div>
-                    </div>
-                    <label class="switch"><input type="checkbox" id="poster-en-live" checked><span class="slider"></span></label>
-                </div>
-                <div class="list-row">
-                    <div class="list-row-main">
-                        <span class="list-row-icon purple">
-                            <svg class="aui-icon sm" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><line x1="7" y1="12" x2="17" y2="12"/></svg>
-                        </span>
-                        <div>
-                            <div class="list-row-title">iOS 桌面 Widget / 灵动岛进度</div>
-                            <div class="list-row-sub">progress 雨雪/日照过程追踪，自动 pinned 上小组件与灵动岛</div>
-                        </div>
-                    </div>
-                    <label class="switch"><input type="checkbox" id="poster-en-progress" checked><span class="slider"></span></label>
-                </div>
-                <div class="list-row">
-                    <div class="list-row-main">
-                        <span class="list-row-icon warning">
-                            <svg class="aui-icon sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2"/></svg>
-                        </span>
-                        <div>
-                            <div class="list-row-title">每日早晚多元素天气简报</div>
-                            <div class="list-row-sub">锁屏等值线大图 + timeline 演变 + Markdown 7日表 + 一键复制</div>
-                        </div>
-                    </div>
-                    <label class="switch"><input type="checkbox" id="poster-en-brief" checked><span class="slider"></span></label>
-                </div>
-                <div class="list-row">
-                    <div class="list-row-main">
-                        <span class="list-row-icon danger">
-                            <svg class="aui-icon sm" viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                        </span>
-                        <div>
-                            <div class="list-row-title">极端 / 突变天气强告警</div>
-                            <div class="list-row-sub">降雪 / 降雨 / 降温寒潮 / 大风阵风 / 冻雨大雾 / 高温 / 空气污染按国标分级推送（24h TTL）</div>
-                        </div>
-                    </div>
-                    <label class="switch"><input type="checkbox" id="poster-en-alerts" checked><span class="slider"></span></label>
-                </div>
-                <div class="list-row">
-                    <div class="list-row-main">
-                        <span class="list-row-icon teal">
-                            <svg class="aui-icon sm" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
-                        </span>
-                        <div>
-                            <div class="list-row-title">NOAA GFS 新周期模式快报</div>
-                            <div class="list-row-sub">每日 4 次新周期同步完成后更新多城 72h 对比与全球极值卡</div>
-                        </div>
-                    </div>
-                    <label class="switch"><input type="checkbox" id="poster-en-gfs" checked><span class="slider"></span></label>
-                </div>
-                <div class="list-row">
-                    <div class="list-row-main">
-                        <span class="list-row-icon indigo">
-                            <svg class="aui-icon sm" viewBox="0 0 24 24"><path d="M12 2v20M4.93 4.93l14.14 14.14M2 12h20M4.93 19.07L19.07 4.93"/></svg>
-                        </span>
-                        <div>
-                            <div class="list-row-title">15 天恶劣天气过程跟踪实时卡</div>
-                            <div class="list-row-sub">双模式 GFS+ECMWF 逐 3 小时预报，含每 3 小时预计积雪深度与演变日志原地更新</div>
-                        </div>
-                    </div>
-                    <label class="switch"><input type="checkbox" id="poster-en-storm" checked><span class="slider"></span></label>
-                </div>
-                <div class="list-row">
-                    <div class="list-row-main">
-                        <span class="list-row-icon warning">
-                            <svg class="aui-icon sm" viewBox="0 0 24 24"><path d="M17 18a5 5 0 0 0-10 0"/><line x1="12" y1="9" x2="12" y2="2"/><line x1="4.22" y1="10.22" x2="5.64" y2="11.64"/><line x1="1" y1="18" x2="3" y2="18"/><line x1="21" y1="18" x2="23" y2="18"/><line x1="18.36" y1="11.64" x2="19.78" y2="10.22"/><line x1="23" y1="22" x2="1" y2="22"/></svg>
-                        </span>
-                        <div>
-                            <div class="list-row-title">晚霞 / 朝霞出片提醒</div>
-                            <div class="list-row-sub">weather/glow 🌅 · 日落前 90 分钟与每晚 20:30 达标自动推送，观赏结束后自动隐藏</div>
-                        </div>
-                    </div>
-                    <label class="switch"><input type="checkbox" id="poster-en-glow" checked><span class="slider"></span></label>
-                </div>
-                <div class="list-row">
-                    <div class="list-row-main">
-                        <span class="list-row-icon accent">
-                            <svg class="aui-icon sm" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-                        </span>
-                        <div>
-                            <div class="list-row-title">按推送类型自动分二级子频道</div>
-                            <div class="list-row-sub">大频道 🌦️ 全球气象 · 子频道：恶劣天气 ❄️ · 朝晚霞 🌅 · 实时天气 🌤️ · 天气预警 ⚠️ · 每日简报 🗓️ · GFS 模式 🛰️</div>
-                        </div>
-                    </div>
-                    <label class="switch"><input type="checkbox" id="poster-subchannel-by-type" checked><span class="slider"></span></label>
-                </div>
-            </div>
-
-            <div class="form-grid" style="margin-bottom:14px;">
-                <div class="form-group" style="margin-bottom:0;">
-                    <label class="form-label">早报时间 / 晚报时间</label>
-                    <div style="display:flex;gap:8px;">
-                        <input type="time" class="form-control mono" id="poster-morning-time" value="07:30">
-                        <input type="time" class="form-control mono" id="poster-evening-time" value="20:00">
-                    </div>
-                </div>
-                <div class="form-group" style="margin-bottom:0;">
-                    <label class="form-label">实时卡(分) / 15天跟踪(h) / 朝晚霞阈值(分)</label>
-                    <div style="display:flex;gap:8px;">
-                        <input type="number" class="form-control mono" id="poster-live-interval" min="10" max="360" value="30" title="常驻实时卡刷新间隔（分钟）">
-                        <input type="number" class="form-control mono" id="poster-storm-hours" min="1" max="24" value="3" title="15天过程跟踪周期（小时）">
-                        <input type="number" class="form-control mono" id="poster-glow-threshold" min="30" max="95" value="70" title="朝晚霞自动推送分数阈值（0~100分，默认70）">
-                    </div>
-                </div>
-                <div class="form-group" style="margin-bottom:0;">
-                    <label class="form-label">短临告警：雪 / 雨 / 降温 / 阵风 / AQI</label>
-                    <div style="display:flex;gap:6px;">
-                        <input type="number" step="0.5" class="form-control mono" id="poster-th-snow" value="2.0" title="48h 降雪 cm">
-                        <input type="number" step="1" class="form-control mono" id="poster-th-rain" value="15" title="24h 降雨 mm">
-                        <input type="number" step="1" class="form-control mono" id="poster-th-drop" value="8" title="24h降温 °C">
-                        <input type="number" step="1" class="form-control mono" id="poster-th-wind" value="12" title="阵风 m/s">
-                        <input type="number" step="10" class="form-control mono" id="poster-th-aqi" value="150" title="US AQI">
-                    </div>
-                </div>
-                <div class="form-group" style="margin-bottom:0;">
-                    <label class="form-label">15天过程阈值：雪(cm) / 雨(mm) / 降温(°C) / 阵风(m/s)</label>
-                    <div style="display:flex;gap:6px;">
-                        <input type="number" step="0.5" class="form-control mono" id="poster-storm-snow" value="3.0" title="过程累计降雪或净增积雪 cm">
-                        <input type="number" step="5" class="form-control mono" id="poster-storm-rain" value="35" title="过程累计降雨 mm">
-                        <input type="number" step="1" class="form-control mono" id="poster-storm-cold" value="10" title="48h 降温幅度 °C">
-                        <input type="number" step="1" class="form-control mono" id="poster-storm-wind" value="14" title="过程最大阵风 m/s">
-                    </div>
-                </div>
-            </div>
-
-            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;align-items:center;">
-                <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                    <button type="button" class="pill-btn accent" id="btn-poster-save">保存配置</button>
-                    <button type="button" class="pill-btn" id="btn-poster-test-all">一键全形态推送预览</button>
-                </div>
-                <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                    <button type="button" class="action-btn" data-poster-push="live_card">推实时卡</button>
-                    <button type="button" class="action-btn" data-poster-push="storm_tracker">扫描并推15天跟踪卡</button>
-                    <button type="button" class="action-btn" data-poster-push="glow">推朝晚霞</button>
-                    <button type="button" class="action-btn" data-poster-push="daily_brief">推简报</button>
-                    <button type="button" class="action-btn" data-poster-push="alert_test">推告警演练</button>
-                    <button type="button" class="action-btn" data-poster-push="gfs_bulletin">推GFS快报</button>
-                </div>
-            </div>
-
-            <div id="poster-logs-wrap" style="margin-top:14px;display:none;">
-                <div class="val-sub" style="margin-bottom:6px;">最近推送记录</div>
-                <div class="list-group" id="poster-logs-list" style="margin-bottom:0;"></div>
-            </div>
-        </div>
-
         <div class="list-group-header">缓存维护</div>
         <div class="list-group">
             <button type="button" class="list-row interactive" id="btn-clear-cache">
@@ -759,9 +1449,9 @@
         <svg class="aui-icon" viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
         <span>城市订阅</span>
     </button>
-    <button class="dock-btn" data-page="p-gfs" data-title="GFS 引擎" onclick="switchPage('p-gfs', 'GFS 引擎', this)">
-        <svg class="aui-icon" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
-        <span>GFS 引擎</span>
+    <button class="dock-btn" data-page="p-push" data-title="推送中心" onclick="switchPage('p-push', '推送中心', this)">
+        <svg class="aui-icon" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        <span>推送</span>
     </button>
     <button class="dock-btn" data-page="p-settings" data-title="偏好设置" onclick="switchPage('p-settings', '偏好设置', this)">
         <svg class="aui-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -771,7 +1461,7 @@
 
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script src="/js/aui.bundle.js"></script>
-<script src="/js/map-engine.js?v=12"></script>
-<script src="/js/app.js?v=12"></script>
+<script src="/js/map-engine.js?v=13"></script>
+<script src="/js/app.js?v=23"></script>
 </body>
 </html>

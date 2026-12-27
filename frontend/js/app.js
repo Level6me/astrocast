@@ -30,11 +30,14 @@
         activeFrameIdx: 8,
         activeLayer: 'acc_snow',
         hourlyMetric: 'temp',
+        hourlyHoverIdx: -1,
         playing: false,
+        playSpeed: 1,
         playTimer: null,
         mapEngine: null,
         pollTimer: null,
         hasLoadedInitialFrame: false,
+        forecastStorms: null,
         subs: [],
         activeSubId: null,
         subWeatherMap: new Map(),
@@ -44,6 +47,7 @@
         subDayFilter: 'all',
         subStep: 1,
         subCondFilter: 'all',
+        subViewMode: 'auto',
         userPickedLocation: false,
     };
 
@@ -111,7 +115,7 @@
     function fmtTemp(c, showUnit = true) {
         if (c === null || c === undefined || Number.isNaN(Number(c))) return '--';
         const val = state.prefs.tempUnit === 'F' ? (Number(c) * 9) / 5 + 32 : Number(c);
-        return `${Math.round(val * 10) / 10}${showUnit ? '°' : ''}`;
+        return `${val.toFixed(1)}${showUnit ? '°' : ''}`;
     }
 
     function fmtTempInt(c) {
@@ -218,12 +222,73 @@
             if (name) qs.set('name', name);
 
             const data = await fetchJSON(`/api/weather/point?${qs.toString()}`);
+            if (Math.abs(Number(state.location.lat) - Number(lat)) > 0.05 || Math.abs(Number(state.location.lon) - Number(lon)) > 0.05) {
+                return;
+            }
             state.weather = data;
+            state.hourlyHoverIdx = -1;
             renderPointCard();
             renderForecastPage();
+            renderTimeline();
             loadGlowForecast(lat, lon, state.location.name, forceRefresh);
+            loadForecastStormBanner(lat, lon, state.location.name, forceRefresh);
         } catch (err) {
             showToast(`天气拉取失败: ${err.message}`, { type: 'danger' });
+        }
+    }
+
+    async function loadForecastStormBanner(lat, lon, name, forceRefresh = false) {
+        const banner = document.getElementById('forecast-storm-banner');
+        if (!banner) return;
+        try {
+            const qs = new URLSearchParams({
+                city_name: name || `${lat.toFixed(2)},${lon.toFixed(2)}`,
+                lat: String(lat),
+                lon: String(lon),
+                refresh: forceRefresh ? 'true' : 'false',
+            });
+            const data = await fetchJSON(`/api/storms?${qs.toString()}`);
+            if (Math.abs(Number(state.location.lat) - Number(lat)) > 0.05 || Math.abs(Number(state.location.lon) - Number(lon)) > 0.05) {
+                return;
+            }
+            const tracks = Array.isArray(data.tracks) ? data.tracks : [];
+            state.forecastStorms = tracks;
+            if (!tracks.length) {
+                banner.style.display = 'none';
+                banner.innerHTML = '';
+                return;
+            }
+            const tr = tracks[0];
+            const stages = Array.isArray(tr.stages) && tr.stages.length ? tr.stages : (tr.latest_event ? [tr.latest_event] : []);
+            const focal = tr.focal_event || stages[0] || {};
+            const icons = { snow: '❄', rain: '🌧', cold: '🥶', wind: '💨' };
+            const ic = icons[focal.kind] || '⚠️';
+            const metricTxt = focal.kind === 'snow'
+                ? `预计累计降雪 ${Number(focal.primary_metric || 0).toFixed(1)} cm · 最深积雪 ${Number(focal.max_depth_cm || 0).toFixed(1)} cm`
+                : `${focal.severity_label || ''} (${Number(focal.primary_metric || 0).toFixed(1)} ${focal.primary_unit || ''})`;
+            banner.style.display = 'flex';
+            banner.innerHTML = `
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;">
+                    <span class="tag ${esc(focal.tone || 'purple')}">${ic} 15天过程预警 (${stages.length}阶段)</span>
+                    <strong style="font-size:13px;">${esc(focal.date_span_cn || '')} · ${esc(focal.severity_label || '')}</strong>
+                    <span class="val-sub mono">${esc(metricTxt)} · ${esc(focal.lead_text || '')}</span>
+                </div>
+                <button type="button" class="pill-btn accent" id="btn-banner-goto-storms" style="height:30px;padding:0 12px;font-size:12px;">查看 3h 明细 ›</button>
+            `;
+            banner.querySelector('#btn-banner-goto-storms')?.addEventListener('click', async () => {
+                const subId = makeSubId(lat, lon);
+                if (!state.subs.some((s) => s.id === subId)) {
+                    await subscribeCity({ name: state.location.name, lat, lon, admin1: '', country: '' });
+                } else {
+                    state.activeSubId = subId;
+                }
+                switchPage('p-subs', '城市订阅');
+                setTimeout(() => {
+                    document.getElementById('sub-storms-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }, 120);
+            });
+        } catch (_) {
+            banner.style.display = 'none';
         }
     }
 
@@ -549,8 +614,22 @@
             dropdown.innerHTML = rowsHtml + hintHtml;
 
             dropdown.querySelectorAll('.wx-search-item').forEach((itemEl) => {
-                itemEl.addEventListener('mousedown', (e) => {
-                    e.preventDefault();
+                let ptrX = 0;
+                let ptrY = 0;
+                let moved = false;
+                itemEl.addEventListener('pointerdown', (e) => {
+                    ptrX = e.clientX;
+                    ptrY = e.clientY;
+                    moved = false;
+                });
+                itemEl.addEventListener('pointermove', (e) => {
+                    if (Math.hypot(e.clientX - ptrX, e.clientY - ptrY) > 8) moved = true;
+                });
+                itemEl.addEventListener('click', (e) => {
+                    if (moved) {
+                        e.preventDefault();
+                        return;
+                    }
                     const c = currentItems[Number(itemEl.dataset.idx)];
                     if (c) pickCity(c);
                 });
@@ -732,9 +811,11 @@
 
         document.getElementById('legend-name').textContent = `${info.label} (${unit})`;
 
-        // 跳过全透明的 0 档，呈现 Meteologix 同款离散阶梯色块格
+        // 跳过全透明的 0 档，按容器实际宽度动态计算刻度间距，彻底消除窄屏撞字
         const visibleBins = bins.filter((b) => b[1][3] > 0);
-        const stepEvery = visibleBins.length > 13 ? 2 : 1;
+        const availW = stepsEl.clientWidth || Math.min(window.innerWidth - 130, 560);
+        const maxTicks = Math.max(4, Math.floor(availW / 40));
+        const stepEvery = Math.max(1, Math.ceil(visibleBins.length / maxTicks));
 
         stepsEl.innerHTML = visibleBins
             .map(([th, rgba], idx) => {
@@ -745,7 +826,8 @@
                     const mult = state.prefs.windUnit === 'kmh' ? 3.6 : state.prefs.windUnit === 'kt' ? 1.94384 : 1;
                     dispVal = Math.round(th * mult);
                 }
-                const showTick = idx % stepEvery === 0 || idx === visibleBins.length - 1;
+                const isLast = idx === visibleBins.length - 1;
+                const showTick = idx === 0 || (idx % stepEvery === 0 && visibleBins.length - 1 - idx >= Math.ceil(stepEvery / 2)) || isLast;
                 const bg = `rgba(${rgba[0]},${rgba[1]},${rgba[2]},${(rgba[3] / 255).toFixed(2)})`;
                 return `
                     <div class="wx-legend-cell">
@@ -755,6 +837,72 @@
                 `;
             })
             .join('');
+
+        updateLegendPointer();
+    }
+
+    function updateLegendPointer() {
+        const ptr = document.getElementById('legend-pointer');
+        const bins = window.GFS_DISCRETE_BINS?.[state.activeLayer];
+        if (!ptr || !bins || !state.mapEngine || !state.mapEngine.activeFrame) {
+            if (ptr) ptr.classList.remove('visible');
+            return;
+        }
+        const sample = state.mapEngine.sampleAt(state.location.lon, state.location.lat);
+        if (!sample) {
+            ptr.classList.remove('visible');
+            return;
+        }
+        let val = 0;
+        if (state.activeLayer === 'temp') val = sample.temp;
+        else if (state.activeLayer === 'wind') val = sample.wspd;
+        else if (state.activeLayer === 'acc_precip') val = sample.accPrecip;
+        else if (state.activeLayer === 'acc_snow') val = sample.accSnow;
+        else if (state.activeLayer === 'snow') val = sample.snod;
+        else if (state.activeLayer === 'pressure') val = sample.prmsl;
+
+        const visibleBins = bins.filter((b) => b[1][3] > 0);
+        if (!visibleBins.length || val < visibleBins[0][0]) {
+            ptr.classList.remove('visible');
+            return;
+        }
+        let bi = 0;
+        for (let i = visibleBins.length - 1; i >= 0; i--) {
+            if (val >= visibleBins[i][0]) {
+                bi = i;
+                break;
+            }
+        }
+        const pct = ((bi + 0.5) / visibleBins.length) * 100;
+        ptr.style.left = `${Math.max(2, Math.min(98, pct)).toFixed(1)}%`;
+        ptr.classList.add('visible');
+    }
+
+    function updatePointCardGfsReadout() {
+        const chipEl = document.getElementById('card-gfs-grid-chip');
+        const detailLine = document.getElementById('card-gfs-detail-line');
+        const peekGfs = document.getElementById('drawer-peek-gfs');
+        if (!state.mapEngine || !state.mapEngine.activeFrame) return;
+        const sample = state.mapEngine.sampleAt(state.location.lon, state.location.lat);
+        if (!sample) return;
+
+        let shortTxt = '';
+        if (state.activeLayer === 'acc_snow') shortTxt = `GFS雪 ${sample.accSnow.toFixed(1)}mm`;
+        else if (state.activeLayer === 'acc_precip') shortTxt = `GFS雨 ${sample.accPrecip.toFixed(1)}mm`;
+        else if (state.activeLayer === 'snow') shortTxt = `GFS积雪 ${sample.snod.toFixed(1)}cm`;
+        else if (state.activeLayer === 'wind') shortTxt = `GFS风 ${fmtWind(sample.wspd)}`;
+        else if (state.activeLayer === 'pressure') shortTxt = `GFS压 ${sample.prmsl.toFixed(0)}hPa`;
+        else shortTxt = `GFS ${fmtTemp(sample.temp)}`;
+
+        if (chipEl) {
+            chipEl.textContent = shortTxt;
+            chipEl.style.display = '';
+        }
+        if (peekGfs) peekGfs.textContent = shortTxt;
+        if (detailLine) {
+            detailLine.textContent = `GFS网格: ${fmtTemp(sample.temp)} · ${fmtWind(sample.wspd)} · ${sample.prmsl.toFixed(0)}hPa`;
+        }
+        updateLegendPointer();
     }
 
     function renderTimeline() {
@@ -771,7 +919,39 @@
             return;
         }
 
-        ticksEl.innerHTML = frames.map((f) => `<span>+${f.fh}h</span>`).join('');
+        // 计算当前城市在未来 72h 内的降水/降雪峰值时次，在时间轴刻度上高亮标注
+        let peakFh = null;
+        const hourly = (state.weather?.hourly || []).slice(0, 72);
+        if (hourly.length > 0 && frames[0]?.valid_iso) {
+            const baseMs = new Date(frames[0].valid_iso).getTime();
+            let bestVal = 0;
+            let bestHourMs = 0;
+            for (const h of hourly) {
+                const v = Number(h.snowfall || 0) * 5 + Number(h.precip || 0);
+                if (v > bestVal) {
+                    bestVal = v;
+                    bestHourMs = new Date(h.time).getTime();
+                }
+            }
+            if (bestVal >= 0.5 && !Number.isNaN(baseMs) && !Number.isNaN(bestHourMs)) {
+                const diffH = Math.max(0, (bestHourMs - baseMs) / 3600000);
+                let bestDist = 999;
+                for (const f of frames) {
+                    const d = Math.abs(f.fh - diffH);
+                    if (d < bestDist) {
+                        bestDist = d;
+                        peakFh = f.fh;
+                    }
+                }
+            }
+        }
+
+        ticksEl.innerHTML = frames
+            .map((f) => {
+                const isPeak = peakFh !== null && f.fh === peakFh;
+                return `<span class="${isPeak ? 'is-peak' : ''}" title="${isPeak ? '当前点位雨雪峰值附近' : ''}">${isPeak ? '●' : ''}+${f.fh}h</span>`;
+            })
+            .join('');
         updateTimelineLabel();
     }
 
@@ -796,6 +976,12 @@
         if (state.mapEngine) {
             try {
                 await state.mapEngine.setFrame(frames[idx], state.gfsMeta.ranges);
+                updatePointCardGfsReadout();
+                // 后台预解码相邻后 2 帧，确保播放与步进切帧零顿挫
+                for (let step = 1; step <= 2; step++) {
+                    const nextIdx = (idx + step) % frames.length;
+                    if (nextIdx !== idx) state.mapEngine.prefetchFrame(frames[nextIdx]);
+                }
                 if (notify) {
                     showToast(`已切换至 GFS +${frames[idx].fh}h 预报场`, { type: 'info', duration: 1800 });
                 }
@@ -858,6 +1044,7 @@
 
         renderMiniSparkline();
         renderGFSPill();
+        updatePointCardGfsReadout();
         syncSubButtons();
     }
 
@@ -962,7 +1149,7 @@
 
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const w = rect.width;
-        const h = rect.height || 236;
+        const h = rect.height || 244;
         canvas.width = Math.round(w * dpr);
         canvas.height = Math.round(h * dpr);
         const ctx = canvas.getContext('2d');
@@ -972,9 +1159,11 @@
         const styles = getComputedStyle(document.documentElement);
         const textSec = styles.getPropertyValue('--text-sec').trim() || '#8e8e93';
         const borderSubtle = styles.getPropertyValue('--border-subtle').trim() || 'rgba(120,120,128,0.12)';
+        const accentColor = styles.getPropertyValue('--accent').trim() || '#007aff';
 
         let colorToken = '--accent';
         let values = [];
+        let precipMmVals = [];
         let unit = '°C';
 
         if (state.hourlyMetric === 'temp') {
@@ -988,6 +1177,7 @@
             colorToken = '--teal';
             unit = '%';
             values = hourly.map((item) => Number(item.precip_prob ?? 0));
+            precipMmVals = hourly.map((item) => Number(item.precip ?? 0));
         } else if (state.hourlyMetric === 'snow') {
             colorToken = '--purple';
             unit = 'cm';
@@ -1009,7 +1199,7 @@
 
         const lineColor = styles.getPropertyValue(colorToken).trim() || '#007aff';
         const padL = 44;
-        const padR = 16;
+        const padR = state.hourlyMetric === 'precip' ? 38 : 16;
         const padT = 18;
         const padB = 30;
         const plotW = w - padL - padR;
@@ -1042,13 +1232,33 @@
             ctx.lineTo(w - padR, y);
             ctx.stroke();
             ctx.textAlign = 'right';
-            ctx.fillText(v.toFixed(state.hourlyMetric === 'pressure' ? 0 : 1), padL - 8, y + 4);
+            ctx.fillText(v.toFixed(state.hourlyMetric === 'pressure' || state.hourlyMetric === 'precip' ? 0 : 1), padL - 8, y + 4);
         }
 
         const pts = values.map((v, i) => [
             padL + (i / (values.length - 1)) * plotW,
             padT + (1 - (v - minV) / span) * plotH,
         ]);
+
+        // 「降水」模式叠加真实降水量柱状图 (mm) + 右侧 mm 刻度，同时保留概率折线 (%)
+        if (state.hourlyMetric === 'precip' && precipMmVals.length) {
+            const maxMm = Math.max(5, Math.ceil(Math.max(...precipMmVals) * 1.25));
+            const barW = Math.max(3, (plotW / values.length) * 0.62);
+            ctx.fillStyle = isDarkNow() ? 'rgba(10, 132, 255, 0.42)' : 'rgba(0, 122, 255, 0.34)';
+            for (let i = 0; i < precipMmVals.length; i++) {
+                const mm = precipMmVals[i];
+                if (mm <= 0) continue;
+                const bh = Math.max(2, (mm / maxMm) * plotH);
+                const bx = pts[i][0] - barW / 2;
+                ctx.fillRect(bx, padT + plotH - bh, barW, bh);
+            }
+            ctx.fillStyle = accentColor;
+            ctx.textAlign = 'left';
+            ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+            ctx.fillText(`${maxMm}mm`, w - padR + 4, padT + 4);
+            ctx.fillText(`${(maxMm / 2).toFixed(1)}`, w - padR + 4, padT + plotH / 2 + 4);
+            ctx.fillText('0mm', w - padR + 4, padT + plotH + 4);
+        }
 
         const grad = ctx.createLinearGradient(0, padT, 0, padT + plotH);
         grad.addColorStop(0, `${lineColor}44`);
@@ -1069,7 +1279,8 @@
         ctx.lineJoin = 'round';
         ctx.stroke();
 
-        // X 轴每 6 小时标注，跨天 00:00 标注月-日，彻底区分今明后天
+        // X 轴每 6 小时标注，跨天 00:00 标注月-日
+        ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
         ctx.fillStyle = textSec;
         ctx.textAlign = 'center';
         let lastDate = '';
@@ -1083,17 +1294,115 @@
             ctx.fillText(label, x, h - 8);
         }
 
-        const maxVal = Math.max(...values);
-        const maxIdx = values.indexOf(maxVal);
-        if (maxIdx >= 0) {
-            const [px, py] = pts[maxIdx];
+        // 若用户正在悬停 / 手指拖动查看某小时，绘制十字准线与高亮点；否则标注峰值
+        const hiIdx = state.hourlyHoverIdx;
+        if (hiIdx >= 0 && hiIdx < pts.length) {
+            const [px, py] = pts[hiIdx];
+            ctx.save();
+            ctx.setLineDash([3, 3]);
+            ctx.strokeStyle = lineColor;
+            ctx.lineWidth = 1.2;
             ctx.beginPath();
-            ctx.arc(px, py, 4, 0, Math.PI * 2);
+            ctx.moveTo(px, padT);
+            ctx.lineTo(px, padT + plotH);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.beginPath();
+            ctx.arc(px, py, 5, 0, Math.PI * 2);
             ctx.fillStyle = lineColor;
             ctx.fill();
-            ctx.textAlign = px > w - 85 ? 'right' : 'left';
-            ctx.fillText(`${maxVal.toFixed(1)} ${unit}`, px + (px > w - 85 ? -8 : 8), Math.max(padT + 10, py - 6));
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = isDarkNow() ? '#1c1c1e' : '#ffffff';
+            ctx.stroke();
+            ctx.restore();
+        } else {
+            const maxVal = Math.max(...values);
+            const maxIdx = values.indexOf(maxVal);
+            if (maxIdx >= 0) {
+                const [px, py] = pts[maxIdx];
+                ctx.beginPath();
+                ctx.arc(px, py, 4, 0, Math.PI * 2);
+                ctx.fillStyle = lineColor;
+                ctx.fill();
+                ctx.textAlign = px > w - 95 ? 'right' : 'left';
+                const extraMm = state.hourlyMetric === 'precip' ? ` · 峰值 ${Math.max(...precipMmVals).toFixed(1)}mm` : '';
+                ctx.fillText(
+                    `${maxVal.toFixed(state.hourlyMetric === 'precip' ? 0 : 1)}${unit}${extraMm}`,
+                    px + (px > w - 95 ? -8 : 8),
+                    Math.max(padT + 10, py - 6)
+                );
+            }
         }
+    }
+
+    function setupHourlyChartInteraction() {
+        const box = document.getElementById('hourly-chart-box');
+        const canvas = document.getElementById('hourly-chart-canvas');
+        const tip = document.getElementById('hourly-chart-tooltip');
+        if (!box || !canvas || !tip) return;
+
+        let scrubbing = false;
+        let startX = 0;
+        let startY = 0;
+
+        const updateAtClientX = (clientX) => {
+            const hourly = (state.weather?.hourly || []).slice(0, 48);
+            if (hourly.length < 2) return;
+            const rect = canvas.getBoundingClientRect();
+            const padL = 44;
+            const padR = state.hourlyMetric === 'precip' ? 38 : 16;
+            const plotW = Math.max(10, rect.width - padL - padR);
+            const relX = Math.max(0, Math.min(plotW, clientX - rect.left - padL));
+            const idx = Math.max(0, Math.min(hourly.length - 1, Math.round((relX / plotW) * (hourly.length - 1))));
+            state.hourlyHoverIdx = idx;
+            renderHourlyChart();
+
+            const h = hourly[idx];
+            const tStr = (h.time || '').replace('T', ' ').slice(5, 16);
+            const snowLine = Number(h.snowfall || 0) > 0 ? ` · ❄${Number(h.snowfall).toFixed(1)}cm` : '';
+            tip.innerHTML = `
+                <div class="mono" style="font-weight:700;margin-bottom:2px;">${esc(tStr)} · ${esc(h.weather_text || '')}</div>
+                <div class="mono">气温 <b>${fmtTemp(h.temp)}</b> (体感 ${fmtTemp(h.apparent_temp)})</div>
+                <div class="mono">降水 <b>${Number(h.precip || 0).toFixed(1)}mm</b> (${Math.round(Number(h.precip_prob || 0))}%) ${esc(snowLine)}</div>
+                <div class="mono" style="color:var(--text-sec);">风 ${fmtWind(h.wind_speed)} ${esc(fmtWindDir(h.wind_dir))} · ${h.pressure != null ? Number(h.pressure).toFixed(0) : '--'}hPa</div>
+            `;
+            tip.classList.add('visible');
+            const tipW = tip.offsetWidth || 185;
+            const anchorX = padL + (idx / (hourly.length - 1)) * plotW;
+            const leftPos = anchorX + tipW + 18 > rect.width ? Math.max(8, anchorX - tipW - 12) : Math.min(rect.width - tipW - 8, anchorX + 12);
+            tip.style.left = `${Math.round(leftPos)}px`;
+        };
+
+        const clearTip = () => {
+            scrubbing = false;
+            if (state.hourlyHoverIdx !== -1) {
+                state.hourlyHoverIdx = -1;
+                renderHourlyChart();
+            }
+            tip.classList.remove('visible');
+        };
+
+        canvas.addEventListener('pointerdown', (e) => {
+            startX = e.clientX;
+            startY = e.clientY;
+            scrubbing = e.pointerType === 'mouse';
+            updateAtClientX(e.clientX);
+        });
+        canvas.addEventListener('pointermove', (e) => {
+            if (e.pointerType === 'mouse') {
+                updateAtClientX(e.clientX);
+                return;
+            }
+            const dx = Math.abs(e.clientX - startX);
+            const dy = Math.abs(e.clientY - startY);
+            if (!scrubbing && dx > 8 && dx > dy) scrubbing = true;
+            if (scrubbing) updateAtClientX(e.clientX);
+        });
+        canvas.addEventListener('pointerup', () => { scrubbing = false; });
+        canvas.addEventListener('pointercancel', clearTip);
+        canvas.addEventListener('pointerleave', (e) => {
+            if (e.pointerType === 'mouse') clearTip();
+        });
     }
 
     function renderDailyList() {
@@ -1123,13 +1432,18 @@
                 }
                 return `
                     <div class="wx-daily-row">
-                        <div style="font-weight:600;font-size:13px;">${esc(fmtWeekday(d.date, idx))}</div>
-                        <div class="wx-cond-cell">${weatherSvg(d.weather_icon)}<span>${esc(d.weather_text)}</span></div>
-                        <div>${precipBadge}</div>
+                        <div style="min-width:0;">
+                            <div style="font-weight:600;font-size:13px;white-space:nowrap;">${esc(fmtWeekday(d.date, idx))}</div>
+                            <div class="wx-daily-date-sub" style="display:none;align-items:center;gap:4px;margin-top:2px;font-size:11px;color:var(--text-sec);">
+                                ${weatherSvg(d.weather_icon)}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(d.weather_text)}</span>${snowSum >= 0.1 || (d.precip_prob_max != null && d.precip_prob_max >= 15) ? precipBadge : ''}
+                            </div>
+                        </div>
+                        <div class="wx-cond-cell wx-daily-cond-col">${weatherSvg(d.weather_icon)}<span>${esc(d.weather_text)}</span></div>
+                        <div class="wx-daily-badge-col">${precipBadge}</div>
+                        <div class="mono" style="text-align:right;color:var(--text-sec);font-size:13px;">${fmtTempInt(d.temp_min)}</div>
                         <div class="wx-temp-bar-track">
                             <div class="wx-temp-bar-fill" style="left:${leftPct.toFixed(1)}%;width:${widthPct.toFixed(1)}%;"></div>
                         </div>
-                        <div class="mono" style="text-align:right;color:var(--text-sec);font-size:13px;">${fmtTempInt(d.temp_min)}</div>
                         <div class="mono" style="text-align:right;font-weight:700;font-size:13px;">${fmtTempInt(d.temp_max)}</div>
                         <div class="wx-daily-wind mono" style="text-align:right;font-size:11px;color:var(--text-sec);">${fmtWind(d.wind_max)}</div>
                     </div>
@@ -1272,14 +1586,21 @@
                 state.activeLayer = btn.dataset.layer;
                 renderLegend();
                 if (state.mapEngine) state.mapEngine.setLayer(state.activeLayer);
+                updatePointCardGfsReadout();
             });
         });
+
+        const syncMirrorToggle = (id, active) => {
+            const m = document.querySelector(`[data-mirror-toggle="${id}"]`);
+            if (m) m.classList.toggle('accent', !!active);
+        };
 
         const btnContour = document.getElementById('btn-toggle-contour');
         btnContour?.addEventListener('click', () => {
             const next = !state.mapEngine.contourMode;
             state.mapEngine.setContourMode(next);
             btnContour.classList.toggle('accent', next);
+            syncMirrorToggle('btn-toggle-contour', next);
         });
 
         const btnCnLabels = document.getElementById('btn-toggle-cnlabels');
@@ -1287,29 +1608,47 @@
             const next = !state.mapEngine.cnLabelsEnabled;
             state.mapEngine.setCnLabelsEnabled(next);
             btnCnLabels.classList.toggle('accent', next);
+            syncMirrorToggle('btn-toggle-cnlabels', next);
         });
 
         const btnParticles = document.getElementById('btn-toggle-particles');
-        btnParticles.addEventListener('click', () => {
+        btnParticles?.addEventListener('click', () => {
             const next = !state.mapEngine.particlesEnabled;
             state.mapEngine.setParticlesEnabled(next);
             btnParticles.classList.toggle('accent', next);
+            syncMirrorToggle('btn-toggle-particles', next);
         });
 
         const btnLabels = document.getElementById('btn-toggle-labels');
-        btnLabels.addEventListener('click', () => {
+        btnLabels?.addEventListener('click', () => {
             const next = !state.mapEngine.labelsEnabled;
             state.mapEngine.setLabelsEnabled(next);
             btnLabels.classList.toggle('accent', next);
+            syncMirrorToggle('btn-toggle-labels', next);
         });
 
-        const card = document.getElementById('wx-point-card');
-        document.getElementById('btn-collapse-card').addEventListener('click', () => {
-            card.classList.toggle('collapsed');
-            if (!card.classList.contains('collapsed')) {
-                requestAnimationFrame(() => renderMiniSparkline());
-            }
-        });
+        // 移动端图层选项弹层绑定
+        const layerOptBtn = document.getElementById('btn-layer-options');
+        const layerPopover = document.getElementById('wx-layer-popover');
+        if (layerOptBtn && layerPopover) {
+            layerOptBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const open = layerPopover.classList.toggle('open');
+                layerOptBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+            });
+            layerPopover.querySelectorAll('[data-mirror-toggle]').forEach((mBtn) => {
+                mBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    document.getElementById(mBtn.dataset.mirrorToggle)?.click();
+                });
+            });
+            document.addEventListener('click', (e) => {
+                if (!e.target.closest('#wx-layer-popover') && !e.target.closest('#btn-layer-options')) {
+                    layerPopover.classList.remove('open');
+                    layerOptBtn.setAttribute('aria-expanded', 'false');
+                }
+            });
+        }
 
         setupBottomDrawerGesture();
 
@@ -1318,9 +1657,48 @@
         });
 
         const slider = document.getElementById('timeline-slider');
+        const bubble = document.getElementById('timeline-bubble');
+        const showSliderBubble = () => {
+            if (!bubble) return;
+            const frames = state.gfsMeta?.frames || [];
+            const idx = Number(slider.value);
+            const f = frames[idx];
+            if (!f) return;
+            const maxIdx = Math.max(1, frames.length - 1);
+            const pct = (idx / maxIdx) * 100;
+            bubble.textContent = `+${String(f.fh).padStart(2, '0')}h · ${fmtLocalTime(f.valid_iso)}`;
+            bubble.style.left = `${Math.max(10, Math.min(90, pct))}%`;
+            bubble.classList.add('visible');
+        };
+        const hideSliderBubble = () => bubble?.classList.remove('visible');
+
         slider.addEventListener('input', () => {
             stopPlayback();
+            showSliderBubble();
             selectFrame(Number(slider.value), false);
+        });
+        slider.addEventListener('pointerdown', showSliderBubble);
+        slider.addEventListener('pointerup', hideSliderBubble);
+        slider.addEventListener('pointercancel', hideSliderBubble);
+        slider.addEventListener('change', hideSliderBubble);
+
+        document.getElementById('btn-timeline-prev')?.addEventListener('click', () => {
+            stopPlayback();
+            const count = (state.gfsMeta?.frames || []).length;
+            if (count > 1) selectFrame((state.activeFrameIdx - 1 + count) % count, false);
+        });
+        document.getElementById('btn-timeline-next')?.addEventListener('click', () => {
+            stopPlayback();
+            const count = (state.gfsMeta?.frames || []).length;
+            if (count > 1) selectFrame((state.activeFrameIdx + 1) % count, false);
+        });
+        document.getElementById('btn-timeline-speed')?.addEventListener('click', (e) => {
+            state.playSpeed = state.playSpeed === 1 ? 2 : 1;
+            e.currentTarget.textContent = `${state.playSpeed}×`;
+            if (state.playing) {
+                stopPlayback();
+                startPlayback();
+            }
         });
 
         document.getElementById('btn-timeline-play').addEventListener('click', () => {
@@ -1332,9 +1710,14 @@
             btn.addEventListener('click', () => {
                 switchSubView('.noop', 'none', btn);
                 state.hourlyMetric = btn.dataset.metric;
+                state.hourlyHoverIdx = -1;
+                document.getElementById('hourly-chart-tooltip')?.classList.remove('visible');
                 renderHourlyChart();
             });
         });
+
+        setupHourlyChartInteraction();
+        setupMapKeyboardShortcuts();
 
         document.querySelectorAll('#glow-focus-seg .segment-btn').forEach((btn) => {
             btn.addEventListener('click', () => {
@@ -1395,94 +1778,156 @@
         setupPreferencesUI();
     }
 
-    // ==================== BOTTOM DRAWER SWIPE UP / SWIPE DOWN TO HIDE ====================
+    // ==================== MAP KEYBOARD SHORTCUTS (Space / ← → / 1-6) ====================
+    function setupMapKeyboardShortcuts() {
+        const layerOrder = ['acc_snow', 'acc_precip', 'temp', 'wind', 'snow', 'pressure'];
+        document.addEventListener('keydown', (e) => {
+            if (!document.body.classList.contains('mode-map')) return;
+            const tag = (e.target?.tagName || '').toLowerCase();
+            if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
+            if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+            if (e.key === ' ') {
+                e.preventDefault();
+                if (state.playing) stopPlayback();
+                else startPlayback();
+            } else if (e.key === 'ArrowLeft') {
+                e.preventDefault();
+                document.getElementById('btn-timeline-prev')?.click();
+            } else if (e.key === 'ArrowRight') {
+                e.preventDefault();
+                document.getElementById('btn-timeline-next')?.click();
+            } else if (e.key >= '1' && e.key <= '6') {
+                const layerKey = layerOrder[Number(e.key) - 1];
+                if (layerKey) clickLayer(layerKey);
+            }
+        });
+    }
+
+    // ==================== TRI-STATE PHYSICAL SNAP BOTTOM DRAWER (collapsed / peek / expanded) ====================
+    function syncDrawerOffsetVar() {
+        const drawer = document.getElementById('wx-bottom-drawer');
+        const mapPage = document.getElementById('p-map');
+        if (!drawer || !mapPage) return;
+        const h = Math.ceil(drawer.getBoundingClientRect().height || 130);
+        // 84px = dock(64) + bottom(14) + gap(6)
+        mapPage.style.setProperty('--drawer-offset', `${84 + h}px`);
+        if (state.mapEngine) state.mapEngine.renderDataLabels();
+    }
+
     function setupBottomDrawerGesture() {
         const drawer = document.getElementById('wx-bottom-drawer');
         const handle = document.getElementById('wx-drawer-handle');
         const content = document.getElementById('wx-drawer-content');
+        const pointHead = document.querySelector('#wx-point-card .wx-point-head');
         if (!drawer || !handle) return;
 
-        const setDrawerState = (open) => {
-            drawer.dataset.state = open ? 'open' : 'hidden';
+        const STATES = ['collapsed', 'peek', 'expanded'];
+        const setDrawerState = (nextState) => {
+            const valid = STATES.includes(nextState) ? nextState : 'peek';
+            drawer.dataset.state = valid;
             drawer.style.transform = '';
-            if (open) {
-                requestAnimationFrame(() => renderMiniSparkline());
-            }
+            requestAnimationFrame(() => {
+                syncDrawerOffsetVar();
+                renderLegend();
+                if (valid === 'expanded') renderMiniSparkline();
+            });
         };
 
+        if (typeof ResizeObserver !== 'undefined') {
+            const ro = new ResizeObserver(() => syncDrawerOffsetVar());
+            ro.observe(drawer);
+        }
+        requestAnimationFrame(syncDrawerOffsetVar);
+
         let startY = 0;
+        let startTs = 0;
         let lastDy = 0;
         let dragging = false;
         let moved = false;
+        let activePointerId = null;
 
-        const onStart = (clientY, target) => {
-            // 不拦截滑块拖动或按钮点击
-            if (target && target.closest && target.closest('input[type="range"], button, a')) return;
-            startY = clientY;
+        const onStart = (e) => {
+            if (e.target && e.target.closest && e.target.closest('input[type="range"], button, a, .copy-chip')) return;
+            startY = e.clientY;
+            startTs = performance.now();
             lastDy = 0;
             dragging = true;
             moved = false;
+            activePointerId = e.pointerId;
             drawer.classList.add('dragging');
         };
 
-        const onMove = (clientY) => {
-            if (!dragging) return;
-            const dy = clientY - startY;
+        const onMove = (e) => {
+            if (!dragging || (activePointerId !== null && e.pointerId !== activePointerId)) return;
+            const dy = e.clientY - startY;
             if (Math.abs(dy) > 6) moved = true;
             lastDy = dy;
-            const isOpen = drawer.dataset.state !== 'hidden';
-            if (isOpen && dy > 0) {
-                drawer.style.transform = `translate(-50%, ${Math.min(dy, 180)}px)`;
-            } else if (!isOpen && dy < 0) {
-                drawer.style.transform = `translate(-50%, ${Math.max(dy, -120)}px)`;
-            }
+            const cur = drawer.dataset.state || 'peek';
+            const damped = cur === 'expanded' && dy < 0
+                ? dy * 0.25
+                : cur === 'collapsed' && dy > 0
+                    ? dy * 0.25
+                    : Math.max(-140, Math.min(140, dy));
+            drawer.style.transform = `translate3d(-50%, ${damped}px, 0)`;
         };
 
         const onEnd = () => {
             if (!dragging) return;
             dragging = false;
+            activePointerId = null;
             drawer.classList.remove('dragging');
             drawer.style.transform = '';
-            const isOpen = drawer.dataset.state !== 'hidden';
-            if (isOpen && lastDy > 28) {
-                setDrawerState(false);
-            } else if (!isOpen && lastDy < -24) {
-                setDrawerState(true);
+
+            const elapsed = Math.max(16, performance.now() - startTs);
+            const velocity = lastDy / elapsed; // px/ms (>0 downward, <0 upward)
+            const curIdx = STATES.indexOf(drawer.dataset.state || 'peek');
+
+            if (lastDy < -32 || velocity < -0.38) {
+                const jump = velocity < -0.85 ? 2 : 1;
+                setDrawerState(STATES[Math.min(STATES.length - 1, curIdx + jump)]);
+            } else if (lastDy > 32 || velocity > 0.38) {
+                const jump = velocity > 0.85 ? 2 : 1;
+                setDrawerState(STATES[Math.max(0, curIdx - jump)]);
             }
         };
 
-        // 手柄与整个卡片区均支持触摸上拉/下拉
-        handle.addEventListener('pointerdown', (e) => {
-            onStart(e.clientY, e.target);
-            try { handle.setPointerCapture(e.pointerId); } catch (_) {}
-        });
-        handle.addEventListener('pointermove', (e) => onMove(e.clientY));
-        handle.addEventListener('pointerup', () => onEnd());
-        handle.addEventListener('pointercancel', () => onEnd());
+        const bindDragZone = (el, checkScrollTop = false) => {
+            if (!el) return;
+            el.addEventListener('pointerdown', (e) => {
+                if (checkScrollTop && content && content.scrollTop > 0) return;
+                onStart(e);
+                if (dragging) {
+                    try { el.setPointerCapture(e.pointerId); } catch (_) {}
+                }
+            });
+            el.addEventListener('pointermove', onMove);
+            el.addEventListener('pointerup', onEnd);
+            el.addEventListener('pointercancel', onEnd);
+        };
 
-        handle.addEventListener('click', () => {
+        bindDragZone(handle, false);
+        bindDragZone(pointHead, true);
+
+        const cycleOnClick = () => {
             if (moved) return;
-            setDrawerState(drawer.dataset.state === 'hidden');
+            const cur = drawer.dataset.state || 'peek';
+            setDrawerState(cur === 'collapsed' ? 'peek' : cur === 'peek' ? 'expanded' : 'collapsed');
+        };
+
+        handle.addEventListener('click', cycleOnClick);
+        pointHead?.addEventListener('click', (e) => {
+            if (moved || e.target.closest('button, a, .copy-chip')) return;
+            const cur = drawer.dataset.state || 'peek';
+            setDrawerState(cur === 'expanded' ? 'peek' : 'expanded');
         });
 
         handle.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                setDrawerState(drawer.dataset.state === 'hidden');
+                cycleOnClick();
             }
         });
-
-        // 在内容区（如点位卡头部、时间轴空白处）也支持直接下拉收起
-        if (content) {
-            content.addEventListener('touchstart', (e) => {
-                if (content.scrollTop > 0) return;
-                if (e.touches.length === 1) onStart(e.touches[0].clientY, e.target);
-            }, { passive: true });
-            content.addEventListener('touchmove', (e) => {
-                if (e.touches.length === 1) onMove(e.touches[0].clientY);
-            }, { passive: true });
-            content.addEventListener('touchend', () => onEnd());
-        }
     }
 
     // ==================== SUBSCRIPTIONS ENGINE ====================
@@ -1571,11 +2016,11 @@
         }
     }
 
-    async function ensureSubWeather(subId, forceRefresh = false) {
+    async function ensureSubWeather(subId, forceRefresh = false, silentRender = false) {
         const sub = state.subs.find((s) => s.id === subId);
         if (!sub) return null;
         if (!forceRefresh && state.subWeatherMap.has(subId)) {
-            renderSubscriptionsPage();
+            if (!silentRender) renderSubscriptionsPage();
             return state.subWeatherMap.get(subId);
         }
         try {
@@ -1587,15 +2032,15 @@
             });
             const data = await fetchJSON(`/api/weather/point?${qs.toString()}`);
             state.subWeatherMap.set(subId, data);
-            renderSubscriptionsPage();
+            if (!silentRender) renderSubscriptionsPage();
             return data;
         } catch (err) {
-            showToast(`拉取 ${sub.name} 数据失败: ${err.message}`, { type: 'danger' });
+            if (!silentRender) showToast(`拉取 ${sub.name} 数据失败: ${err.message}`, { type: 'danger' });
             return null;
         }
     }
 
-    async function ensureSubGlow(subId, forceRefresh = false) {
+    async function ensureSubGlow(subId, forceRefresh = false, silentRender = false) {
         const sub = state.subs.find((s) => s.id === subId);
         if (!sub) return null;
         if (!forceRefresh && state.subGlowMap.has(subId)) {
@@ -1610,7 +2055,7 @@
             });
             const data = await fetchJSON(`/api/glow?${qs.toString()}`);
             state.subGlowMap.set(subId, data);
-            renderSubscriptionsPage();
+            if (!silentRender) renderSubscriptionsPage();
             return data;
         } catch (_) {
             return null;
@@ -1618,8 +2063,11 @@
     }
 
     async function fetchAllSubSummaries() {
-        await Promise.all(state.subs.map((s) => ensureSubWeather(s.id, false)));
-        state.subs.forEach((s) => ensureSubGlow(s.id, false));
+        // 合批静默并行拉取，完成后统一渲染一次，彻底消除订阅页连续重绘闪屏
+        await Promise.allSettled(state.subs.map((s) => ensureSubWeather(s.id, false, true)));
+        renderSubscriptionsPage();
+        await Promise.allSettled(state.subs.map((s) => ensureSubGlow(s.id, false, true)));
+        renderSubscriptionsPage();
         if (state.activeSubId) {
             ensureSubStorms(state.activeSubId, false);
         }
@@ -1772,7 +2220,14 @@
         `;
 
         // 2. 按时间先后推进串联的各阶段卡片（含每 3 小时积雪深度明细）
+        const openDetailKeys = new Set();
+        bodyEl.querySelectorAll('details.storm-details[open]').forEach((d) => {
+            if (d.dataset.stageKey) openDetailKeys.add(d.dataset.stageKey);
+        });
+
         const stagesHtml = stages.map((ev, idx) => {
+            const stageKey = `${sub.id}:${ev.stage_no || idx + 1}`;
+            const keepOpen = openDetailKeys.size > 0 ? openDetailKeys.has(stageKey) : idx === 0;
             const isSnow = ev.kind === 'snow';
             const km = kindMeta[ev.kind] || kindMeta.snow;
             const slots = ev.slots_3h || [];
@@ -1845,7 +2300,7 @@
                         </div>
                     </div>
 
-                    <details class="storm-details" ${idx === 0 ? 'open' : ''}>
+                    <details class="storm-details" data-stage-key="${esc(stageKey)}" ${keepOpen ? 'open' : ''}>
                         <summary>▾ 逐 3 小时${isSnow ? '降雪与预计积雪深度' : '天气演变'}明细（${slots.length} 个时段）</summary>
                         <div class="table-wrap" style="margin-top:8px;max-height:300px;overflow:auto;">
                             <table class="sub-wx-table">
@@ -1915,6 +2370,27 @@
                 state.subCondFilter = btn.dataset.cond || 'all';
                 renderSubHourlyTable();
             });
+        });
+
+        document.querySelectorAll('#sub-view-seg .segment-btn').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                switchSubView('.noop', 'none', btn);
+                state.subViewMode = btn.dataset.view || 'auto';
+                renderSubHourlyTable();
+            });
+        });
+
+        document.getElementById('btn-sub-pin-top')?.addEventListener('click', async () => {
+            const idx = state.subs.findIndex((s) => s.id === state.activeSubId);
+            if (idx <= 0) {
+                showToast('该城市已处于首位', { type: 'info' });
+                return;
+            }
+            const [item] = state.subs.splice(idx, 1);
+            state.subs.unshift(item);
+            saveSubsLocal();
+            renderSubscriptionsPage();
+            showToast(`已将 ${item.name} 置顶`, { type: 'success' });
         });
 
         document.getElementById('btn-sub-refresh')?.addEventListener('click', async () => {
@@ -2090,8 +2566,17 @@
         // 3. 当前激活订阅城市的未来多天全时段列表
         const activeSub = state.subs.find((s) => s.id === state.activeSubId) || state.subs[0];
         state.activeSubId = activeSub.id;
-        document.getElementById('sub-active-title').textContent = `${activeSub.name} · 未来 7 天全时段天气`;
+        const activeWx = state.subWeatherMap.get(activeSub.id);
+        const activeHourly = activeWx?.hourly || [];
+        const uniqueDayCount = new Set(activeHourly.map((h) => (h.time || '').slice(0, 10)).filter(Boolean)).size;
+        document.getElementById('sub-active-title').textContent = uniqueDayCount > 0
+            ? `${activeSub.name} · 未来 ${uniqueDayCount} 天 (${activeHourly.length}h) 全时段天气`
+            : `${activeSub.name} · 未来 168 小时全时段天气`;
         document.getElementById('sub-active-coord').textContent = `${activeSub.lat.toFixed(2)}°, ${activeSub.lon.toFixed(2)}°`;
+        const pinBtn = document.getElementById('btn-sub-pin-top');
+        if (pinBtn) {
+            pinBtn.style.display = state.subs.length > 1 ? '' : 'none';
+        }
 
         renderSubStormsCard();
         renderSubDayPills();
@@ -2150,13 +2635,20 @@
 
     function renderSubHourlyTable() {
         const tbody = document.getElementById('sub-hourly-tbody');
+        const tableWrap = document.getElementById('sub-table-wrap');
+        const cardsEl = document.getElementById('sub-hourly-cards');
         const countTag = document.getElementById('sub-row-count');
         const wx = state.subWeatherMap.get(state.activeSubId);
         if (!tbody) return;
 
+        const useCards = state.subViewMode === 'cards' || (state.subViewMode === 'auto' && window.innerWidth <= 640);
+        if (tableWrap) tableWrap.style.display = useCards ? 'none' : '';
+        if (cardsEl) cardsEl.style.display = useCards ? 'flex' : 'none';
+
         if (!wx) {
             countTag.textContent = '加载中…';
             tbody.innerHTML = '<tr><td colspan="9" class="table-empty">正在拉取未来 7 天全时段天气数据…</td></tr>';
+            if (cardsEl) cardsEl.innerHTML = '<div class="val-sub" style="padding:18px;text-align:center;">正在拉取未来 7 天全时段天气数据…</div>';
             return;
         }
 
@@ -2184,11 +2676,14 @@
 
         if (!filtered.length) {
             tbody.innerHTML = '<tr><td colspan="9" class="table-empty">当前筛选条件下无匹配时段</td></tr>';
+            if (cardsEl) cardsEl.innerHTML = '<div class="val-sub" style="padding:18px;text-align:center;">当前筛选条件下无匹配时段</div>';
             return;
         }
 
+        const prevScrollTop = useCards ? (cardsEl?.scrollTop || 0) : (tableWrap?.scrollTop || 0);
         let lastDate = '';
         const rowsHtml = [];
+        const cardsHtml = [];
         const uniqueDates = Array.from(new Set(hourly.map((h) => (h.time || '').slice(0, 10))));
 
         filtered.forEach((h) => {
@@ -2198,11 +2693,13 @@
 
             if (state.subDayFilter === 'all' && dateStr !== lastDate) {
                 lastDate = dateStr;
+                const dayTitle = `${fmtWeekday(dateStr, Math.max(0, dayIdx))} · ${dateStr}`;
                 rowsHtml.push(`
                     <tr class="day-divider-row">
-                        <td colspan="9">${esc(fmtWeekday(dateStr, Math.max(0, dayIdx)))} · ${esc(dateStr)}</td>
+                        <td colspan="9">${esc(dayTitle)}</td>
                     </tr>
                 `);
+                cardsHtml.push(`<div class="sub-card-day-hdr">${esc(dayTitle)}</div>`);
             }
 
             const precipMm = Number(h.precip || 0);
@@ -2220,41 +2717,67 @@
             const visKm = h.visibility != null ? `${(h.visibility / 1000).toFixed(1)}km` : '--';
             const uvVal = h.uv != null ? Number(h.uv).toFixed(1) : '--';
 
-            rowsHtml.push(`
-                <tr>
-                    <td>
-                        <div class="cell-time-stack">
-                            <span class="time-date">${esc(dateStr.slice(5))}</span>
-                            <span class="time-clock">${esc(hmStr)}</span>
+            if (!useCards) {
+                rowsHtml.push(`
+                    <tr>
+                        <td>
+                            <div class="cell-time-stack">
+                                <span class="time-date">${esc(dateStr.slice(5))}</span>
+                                <span class="time-clock">${esc(hmStr)}</span>
+                            </div>
+                        </td>
+                        <td>
+                            <div class="wx-cond-cell">${weatherSvg(h.weather_icon)}<span>${esc(h.weather_text)}</span></div>
+                        </td>
+                        <td class="col-right">
+                            <div class="sub-cell-main">${fmtTemp(h.temp)}</div>
+                            <div class="sub-cell-sub">体感 ${fmtTemp(h.apparent_temp)}</div>
+                        </td>
+                        <td class="col-right">${precipCell}</td>
+                        <td class="col-right">${snowCell}</td>
+                        <td class="col-right">
+                            <div class="sub-cell-main">${fmtWind(h.wind_speed)}</div>
+                            <div class="sub-cell-sub">${esc(fmtWindDir(h.wind_dir))} · 阵${fmtWind(h.wind_gusts)}</div>
+                        </td>
+                        <td class="col-right">
+                            <div class="sub-cell-main">${h.humidity != null ? Math.round(h.humidity) + '%' : '--'}</div>
+                            <div class="sub-cell-sub">露点 ${fmtTemp(h.dew_point)}</div>
+                        </td>
+                        <td class="col-right mono tabular">${h.pressure != null ? h.pressure.toFixed(1) + ' hPa' : '--'}</td>
+                        <td class="col-right">
+                            <div class="sub-cell-main">云 ${h.cloud != null ? Math.round(h.cloud) + '%' : '--'}</div>
+                            <div class="sub-cell-sub">${esc(visKm)} · UV ${esc(uvVal)}</div>
+                        </td>
+                    </tr>
+                `);
+            } else {
+                const snowTxt = snowCm > 0 || depthCm >= 0.5 ? `❄${snowCm.toFixed(1)}cm/积${depthCm.toFixed(0)}cm` : `湿${h.humidity != null ? Math.round(h.humidity) : '--'}%`;
+                cardsHtml.push(`
+                    <div class="sub-slot-card">
+                        <div class="sub-slot-top">
+                            <div style="display:flex;align-items:center;gap:8px;">
+                                <span class="mono" style="font-weight:800;font-size:13px;">${esc(hmStr)}</span>
+                                <span class="wx-cond-cell">${weatherSvg(h.weather_icon)}<span>${esc(h.weather_text)}</span></span>
+                            </div>
+                            <div class="mono" style="font-weight:800;font-size:15px;">${fmtTemp(h.temp)} <span class="sub-cell-sub">体${fmtTempInt(h.apparent_temp)}</span></div>
                         </div>
-                    </td>
-                    <td>
-                        <div class="wx-cond-cell">${weatherSvg(h.weather_icon)}<span>${esc(h.weather_text)}</span></div>
-                    </td>
-                    <td class="col-right">
-                        <div class="sub-cell-main">${fmtTemp(h.temp)}</div>
-                        <div class="sub-cell-sub">体感 ${fmtTemp(h.apparent_temp)}</div>
-                    </td>
-                    <td class="col-right">${precipCell}</td>
-                    <td class="col-right">${snowCell}</td>
-                    <td class="col-right">
-                        <div class="sub-cell-main">${fmtWind(h.wind_speed)}</div>
-                        <div class="sub-cell-sub">${esc(fmtWindDir(h.wind_dir))} · 阵${fmtWind(h.wind_gusts)}</div>
-                    </td>
-                    <td class="col-right">
-                        <div class="sub-cell-main">${h.humidity != null ? Math.round(h.humidity) + '%' : '--'}</div>
-                        <div class="sub-cell-sub">露点 ${fmtTemp(h.dew_point)}</div>
-                    </td>
-                    <td class="col-right mono tabular">${h.pressure != null ? h.pressure.toFixed(1) + ' hPa' : '--'}</td>
-                    <td class="col-right">
-                        <div class="sub-cell-main">云 ${h.cloud != null ? Math.round(h.cloud) + '%' : '--'}</div>
-                        <div class="sub-cell-sub">${esc(visKm)} · UV ${esc(uvVal)}</div>
-                    </td>
-                </tr>
-            `);
+                        <div class="sub-slot-metrics mono">
+                            <span>雨 ${precipMm.toFixed(1)}mm (${precipProb ?? 0}%)</span>
+                            <span>${esc(snowTxt)}</span>
+                            <span>风 ${fmtWind(h.wind_speed)}</span>
+                        </div>
+                    </div>
+                `);
+            }
         });
 
-        tbody.innerHTML = rowsHtml.join('');
+        if (useCards && cardsEl) {
+            cardsEl.innerHTML = cardsHtml.join('');
+            cardsEl.scrollTop = prevScrollTop;
+        } else {
+            tbody.innerHTML = rowsHtml.join('');
+            if (tableWrap) tableWrap.scrollTop = prevScrollTop;
+        }
     }
 
     function setupPreferencesUI() {
@@ -2354,17 +2877,97 @@
         setChk('poster-en-gfs', cfg.enable_gfs_bulletin);
         setChk('poster-en-storm', cfg.enable_storm_tracker ?? true);
         setChk('poster-en-glow', cfg.enable_glow ?? true);
+        setChk('poster-en-astro', cfg.enable_astro ?? true);
+        setChk('poster-en-aurora', cfg.enable_aurora ?? true);
+        setChk('poster-en-scenic', cfg.enable_scenic ?? true);
+        setChk('poster-en-station', cfg.enable_station_pass ?? true);
+        setChk('poster-en-typhoon', cfg.enable_typhoon ?? true);
+        setChk('poster-en-quake', cfg.enable_quake ?? true);
         setChk('poster-subchannel-by-type', (cfg.subchannel_mode || 'by_type') !== 'none');
         setVal('poster-morning-time', cfg.morning_time || '07:30');
         setVal('poster-evening-time', cfg.evening_time || '20:00');
         setVal('poster-live-interval', cfg.live_card_interval_min || 30);
         setVal('poster-storm-hours', cfg.storm_interval_hours || 3);
         setVal('poster-glow-threshold', cfg.glow_threshold ?? 70);
+        setVal('poster-glow-lead', cfg.glow_lead_min ?? 90);
+        setVal('poster-astro-threshold', cfg.astro_threshold ?? 75);
+        setVal('poster-astro-time', cfg.astro_eval_time || '19:30');
+        setVal('poster-aurora-kp', cfg.aurora_kp_threshold ?? 6.0);
+        setVal('poster-scenic-threshold', cfg.scenic_threshold ?? 70);
+        setVal('poster-scenic-time', cfg.scenic_eval_time || '20:15');
+        setVal('poster-station-elev', cfg.station_min_elev ?? 35);
+        setVal('poster-typhoon-km', cfg.typhoon_alert_km ?? 1500);
+        setVal('poster-quake-cn-mag', cfg.quake_china_mag ?? 4.5);
+        setVal('poster-quake-local-km', cfg.quake_local_km ?? 500);
+        setVal('poster-quake-local-mag', cfg.quake_local_mag ?? 3.0);
+        setVal('poster-quake-global-mag', cfg.quake_global_mag ?? 6.5);
+        setChk('poster-win-enabled', !!cfg.global_push_window_enabled);
+        setVal('poster-win-start', cfg.global_push_start || '07:00');
+        setVal('poster-win-end', cfg.global_push_end || '22:30');
+        setVal('poster-win-action', cfg.global_window_action || 'mute');
+        setChk('poster-win-critical', cfg.global_window_allow_critical !== false);
         setVal('poster-th-snow', cfg.alert_snow_mm ?? 2.0);
+
+        const syncGlobalWinHint = () => {
+            const on = !!document.getElementById('poster-win-enabled')?.checked;
+            const s = document.getElementById('poster-win-start')?.value || '07:00';
+            const e = document.getElementById('poster-win-end')?.value || '22:30';
+            const act = document.getElementById('poster-win-action')?.value || 'mute';
+            const hint = document.getElementById('poster-win-hint');
+            const body = document.getElementById('push-gwin-body');
+            if (body) body.classList.toggle('is-off', !on);
+            if (hint) {
+                hint.textContent = on
+                    ? `${s} ~ ${e} 允许弹窗（时段外${act === 'skip' ? '跳过推送' : '静默入卡'}）`
+                    : '未开启限制（全天 24h 允许推送）';
+            }
+        };
+        syncGlobalWinHint();
+
+        const modSettings = cfg.module_settings || {};
+        const syncModBadges = (mk) => {
+            const b = document.querySelector(`[data-mod-level-badge="${mk}"]`);
+            const lvl = document.querySelector(`[data-mod-level="${mk}"]`)?.value || 'auto';
+            const wmode = document.querySelector(`[data-mod-win-mode="${mk}"]`)?.value || 'inherit';
+            const ws = document.querySelector(`[data-mod-win-start="${mk}"]`)?.value || '07:00';
+            const we = document.querySelector(`[data-mod-win-end="${mk}"]`)?.value || '22:30';
+            const box = document.querySelector(`[data-mod-win-box="${mk}"]`);
+            if (box) box.classList.toggle('visible', wmode === 'custom');
+            if (!b) return;
+            const meta = {
+                auto: ['智能等级', ''],
+                passive: ['静默无弹窗', ''],
+                active: ['普通通知', 'teal'],
+                timeSensitive: ['时效通知', 'warning'],
+                critical: ['紧急穿透', 'danger'],
+            }[lvl] || ['智能等级', ''];
+            const winSuffix = wmode === 'custom' ? ` · ${ws}~${we}` : wmode === 'always' ? ' · 全天' : '';
+            b.textContent = meta[0] + winSuffix;
+            b.className = `push-mod-badge${meta[1] ? ' ' + meta[1] : ''}`;
+        };
+        document.querySelectorAll('[data-mod-level]').forEach((sel) => {
+            const mk = sel.dataset.modLevel;
+            const ms = modSettings[mk] || {};
+            sel.value = ms.level || 'auto';
+            const wmSel = document.querySelector(`[data-mod-win-mode="${mk}"]`);
+            const wsEl = document.querySelector(`[data-mod-win-start="${mk}"]`);
+            const weEl = document.querySelector(`[data-mod-win-end="${mk}"]`);
+            if (wmSel) wmSel.value = ms.window_mode || 'inherit';
+            if (wsEl && ms.window_start) wsEl.value = ms.window_start;
+            if (weEl && ms.window_end) weEl.value = ms.window_end;
+            syncModBadges(mk);
+        });
+        document.querySelectorAll('[data-mod-silent]').forEach((chk) => {
+            const mk = chk.dataset.modSilent;
+            const v = modSettings[mk] && modSettings[mk].silent_refresh !== undefined ? !!modSettings[mk].silent_refresh : true;
+            chk.checked = v;
+        });
         setVal('poster-th-rain', cfg.alert_rain_mm ?? 15);
         setVal('poster-th-drop', cfg.alert_temp_drop_c ?? 8);
         setVal('poster-th-wind', cfg.alert_wind_ms ?? 12);
         setVal('poster-th-aqi', cfg.alert_aqi ?? 150);
+        setVal('poster-th-cape', cfg.alert_cape ?? 1500);
+        setVal('poster-th-dust', cfg.alert_dust ?? 150);
         setVal('poster-storm-snow', cfg.storm_snow_cm ?? 3.0);
         setVal('poster-storm-rain', cfg.storm_rain_mm ?? 35);
         setVal('poster-storm-cold', cfg.storm_cold_drop_c ?? 10);
@@ -2390,14 +2993,26 @@
             }
         }
 
+        const summaryEl = document.getElementById('poster-enabled-summary');
+        if (summaryEl) {
+            const flagKeys = [
+                'enable_live_card', 'enable_daily_brief', 'enable_gfs_bulletin',
+                'enable_alerts', 'enable_storm_tracker', 'enable_typhoon', 'enable_quake',
+                'enable_glow', 'enable_astro', 'enable_station_pass',
+                'enable_aurora', 'enable_scenic',
+            ];
+            const onCnt = flagKeys.filter((k) => cfg[k] !== false).length;
+            const subMode = (cfg.subchannel_mode || 'by_type') !== 'none' ? '二级子频道自动分流' : '单频道汇总';
+            summaryEl.textContent = `已启用 ${onCnt} / ${flagKeys.length} 个推送模块 · ${subMode} · 活跃期静默原地刷新`;
+        }
+
         const logsWrap = document.getElementById('poster-logs-wrap');
         const logsList = document.getElementById('poster-logs-list');
-        const logs = (cfg.logs || []).slice(0, 6);
+        const logs = (cfg.logs || []).slice(0, 8);
         if (logsWrap && logsList) {
             if (!logs.length) {
-                logsWrap.style.display = 'none';
+                logsList.innerHTML = '<div class="list-row"><span class="val-sub">暂无推送记录，可在「推送模块」中点击任意「试推」测试连接</span></div>';
             } else {
-                logsWrap.style.display = '';
                 logsList.innerHTML = logs
                     .map(
                         (item) => `
@@ -2432,7 +3047,47 @@
             enable_gfs_bulletin: !!g('poster-en-gfs')?.checked,
             enable_storm_tracker: !!g('poster-en-storm')?.checked,
             enable_glow: !!g('poster-en-glow')?.checked,
+            enable_astro: !!g('poster-en-astro')?.checked,
+            enable_aurora: !!g('poster-en-aurora')?.checked,
+            enable_scenic: !!g('poster-en-scenic')?.checked,
+            enable_station_pass: !!g('poster-en-station')?.checked,
+            enable_typhoon: !!g('poster-en-typhoon')?.checked,
+            enable_quake: !!g('poster-en-quake')?.checked,
             glow_threshold: Number(g('poster-glow-threshold')?.value || 70),
+            glow_lead_min: Number(g('poster-glow-lead')?.value || 90),
+            astro_threshold: Number(g('poster-astro-threshold')?.value || 75),
+            astro_eval_time: g('poster-astro-time')?.value || '19:30',
+            aurora_kp_threshold: Number(g('poster-aurora-kp')?.value || 6.0),
+            scenic_threshold: Number(g('poster-scenic-threshold')?.value || 70),
+            scenic_eval_time: g('poster-scenic-time')?.value || '20:15',
+            station_min_elev: Number(g('poster-station-elev')?.value || 35),
+            typhoon_alert_km: Number(g('poster-typhoon-km')?.value || 1500),
+            quake_china_mag: Number(g('poster-quake-cn-mag')?.value || 4.5),
+            quake_local_km: Number(g('poster-quake-local-km')?.value || 500),
+            quake_local_mag: Number(g('poster-quake-local-mag')?.value || 3.0),
+            quake_global_mag: Number(g('poster-quake-global-mag')?.value || 6.5),
+            global_push_window_enabled: !!g('poster-win-enabled')?.checked,
+            global_push_start: g('poster-win-start')?.value || '07:00',
+            global_push_end: g('poster-win-end')?.value || '22:30',
+            global_window_action: g('poster-win-action')?.value || 'mute',
+            global_window_allow_critical: g('poster-win-critical')?.checked !== false,
+            module_settings: (() => {
+                const ms = {};
+                document.querySelectorAll('[data-mod-level]').forEach((sel) => {
+                    const mk = sel.dataset.modLevel;
+                    ms[mk] = ms[mk] || {};
+                    ms[mk].level = sel.value || 'auto';
+                    ms[mk].window_mode = document.querySelector(`[data-mod-win-mode="${mk}"]`)?.value || 'inherit';
+                    ms[mk].window_start = document.querySelector(`[data-mod-win-start="${mk}"]`)?.value || '07:00';
+                    ms[mk].window_end = document.querySelector(`[data-mod-win-end="${mk}"]`)?.value || '22:30';
+                });
+                document.querySelectorAll('[data-mod-silent]').forEach((chk) => {
+                    const mk = chk.dataset.modSilent;
+                    ms[mk] = ms[mk] || {};
+                    ms[mk].silent_refresh = !!chk.checked;
+                });
+                return ms;
+            })(),
             morning_time: g('poster-morning-time')?.value || '07:30',
             evening_time: g('poster-evening-time')?.value || '20:00',
             live_card_interval_min: Number(g('poster-live-interval')?.value || 30),
@@ -2442,6 +3097,8 @@
             alert_temp_drop_c: Number(g('poster-th-drop')?.value || 8),
             alert_wind_ms: Number(g('poster-th-wind')?.value || 12),
             alert_aqi: Number(g('poster-th-aqi')?.value || 150),
+            alert_cape: Number(g('poster-th-cape')?.value || 1500),
+            alert_dust: Number(g('poster-th-dust')?.value || 150),
             storm_snow_cm: Number(g('poster-storm-snow')?.value || 3.0),
             storm_rain_mm: Number(g('poster-storm-rain')?.value || 35),
             storm_cold_drop_c: Number(g('poster-storm-cold')?.value || 10),
@@ -2496,9 +3153,84 @@
             }
         };
 
-        testAllBtn?.addEventListener('click', () => runManualPush('all', '全形态 5 种内容预览'));
+        testAllBtn?.addEventListener('click', () => runManualPush('all', '全形态推送预览'));
         document.querySelectorAll('[data-poster-push]').forEach((btn) => {
-            btn.addEventListener('click', () => runManualPush(btn.dataset.posterPush, btn.textContent.trim()));
+            btn.addEventListener('click', () => {
+                const cardTitle = btn.closest('.push-module-card')?.querySelector('.push-mod-title')?.textContent?.trim();
+                runManualPush(btn.dataset.posterPush, cardTitle || btn.textContent.trim());
+            });
+        });
+
+        // 每张推送模块卡片「设置 ▾」内联折叠抽屉切换 + 通知等级徽章实时联动
+        document.querySelectorAll('[data-toggle-drawer]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const card = btn.closest('.push-module-card');
+                if (!card) return;
+                const isOpen = card.classList.toggle('expanded');
+                btn.textContent = isOpen ? '收起 ▴' : '设置 ▾';
+            });
+        });
+        const refreshModBadge = (mk) => {
+            const b = document.querySelector(`[data-mod-level-badge="${mk}"]`);
+            const lvl = document.querySelector(`[data-mod-level="${mk}"]`)?.value || 'auto';
+            const wmode = document.querySelector(`[data-mod-win-mode="${mk}"]`)?.value || 'inherit';
+            const ws = document.querySelector(`[data-mod-win-start="${mk}"]`)?.value || '07:00';
+            const we = document.querySelector(`[data-mod-win-end="${mk}"]`)?.value || '22:30';
+            const box = document.querySelector(`[data-mod-win-box="${mk}"]`);
+            if (box) box.classList.toggle('visible', wmode === 'custom');
+            if (!b) return;
+            const meta = {
+                auto: ['智能等级', ''],
+                passive: ['静默无弹窗', ''],
+                active: ['普通通知', 'teal'],
+                timeSensitive: ['时效通知', 'warning'],
+                critical: ['紧急穿透', 'danger'],
+            }[lvl] || ['智能等级', ''];
+            const winSuffix = wmode === 'custom' ? ` · ${ws}~${we}` : wmode === 'always' ? ' · 全天' : '';
+            b.textContent = meta[0] + winSuffix;
+            b.className = `push-mod-badge${meta[1] ? ' ' + meta[1] : ''}`;
+        };
+        document.querySelectorAll('[data-mod-level]').forEach((sel) => {
+            sel.addEventListener('change', () => refreshModBadge(sel.dataset.modLevel));
+        });
+        document.querySelectorAll('[data-mod-win-mode]').forEach((sel) => {
+            sel.addEventListener('change', () => refreshModBadge(sel.dataset.modWinMode));
+        });
+        document.querySelectorAll('[data-mod-win-start], [data-mod-win-end]').forEach((inp) => {
+            inp.addEventListener('change', () => {
+                const mk = inp.dataset.modWinStart || inp.dataset.modWinEnd;
+                if (mk) refreshModBadge(mk);
+            });
+        });
+        ['poster-win-enabled', 'poster-win-start', 'poster-win-end', 'poster-win-action'].forEach((id) => {
+            document.getElementById(id)?.addEventListener('change', () => {
+                const on = !!document.getElementById('poster-win-enabled')?.checked;
+                const s = document.getElementById('poster-win-start')?.value || '07:00';
+                const e = document.getElementById('poster-win-end')?.value || '22:30';
+                const act = document.getElementById('poster-win-action')?.value || 'mute';
+                const hint = document.getElementById('poster-win-hint');
+                const body = document.getElementById('push-gwin-body');
+                if (body) body.classList.toggle('is-off', !on);
+                if (hint) {
+                    hint.textContent = on
+                        ? `${s} ~ ${e} 允许弹窗（时段外${act === 'skip' ? '跳过推送' : '静默入卡'}）`
+                        : '未开启限制（全天 24h 允许推送）';
+                }
+            });
+        });
+
+        // 推送中心顶部双段式标签切换（推送模块 / 连接与记录）
+        const pushTabBtns = document.querySelectorAll('#push-tab-segmented [data-push-tab]');
+        const pushPanels = document.querySelectorAll('.push-tab-panel[data-push-panel]');
+        pushTabBtns.forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const target = btn.dataset.pushTab;
+                pushTabBtns.forEach((b) => b.classList.toggle('active', b === btn));
+                pushPanels.forEach((p) => p.classList.toggle('active', p.dataset.pushPanel === target));
+                if (window.AUI && typeof window.AUI.refreshSegmentedControls === 'function') {
+                    requestAnimationFrame(() => window.AUI.refreshSegmentedControls());
+                }
+            });
         });
     }
 
@@ -2511,12 +3243,13 @@
         state.playing = true;
         document.getElementById('icon-play').innerHTML =
             '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>';
+        const stepMs = state.playSpeed === 2 ? 600 : 1200;
         state.playTimer = setInterval(() => {
             const count = (state.gfsMeta?.frames || []).length;
             if (count < 2) return stopPlayback();
             const next = (state.activeFrameIdx + 1) % count;
             selectFrame(next, false);
-        }, 1200);
+        }, stepMs);
     }
 
     function stopPlayback() {
@@ -2686,14 +3419,27 @@
             isDark: isDarkNow(),
             onPointClick: async (lat, lon) => {
                 state.userPickedLocation = true;
-                let pickedName = `${lat.toFixed(2)}°, ${lon.toFixed(2)}°`;
-                loadPointWeather(lat, lon, pickedName);
+                const fallbackName = `${lat.toFixed(2)}°, ${lon.toFixed(2)}°`;
+                saveLastLocation({ name: fallbackName, lat, lon });
+                // 仅发一次天气请求；逆地理返回后只原地更新地名，彻底消除双倍请求与闪屏
+                loadPointWeather(lat, lon, fallbackName);
+                updatePointCardGfsReadout();
                 try {
                     const rev = await fetchJSON(`/api/reverse-geocode?lat=${lat}&lon=${lon}`);
-                    if (rev && rev.name) {
-                        pickedName = rev.name;
-                        saveLastLocation({ name: pickedName, lat, lon });
-                        loadPointWeather(lat, lon, pickedName);
+                    if (
+                        rev &&
+                        rev.name &&
+                        Math.abs(Number(state.location.lat) - Number(lat)) < 0.02 &&
+                        Math.abs(Number(state.location.lon) - Number(lon)) < 0.02
+                    ) {
+                        state.location.name = rev.name;
+                        saveLastLocation({ name: rev.name, lat, lon });
+                        if (state.weather) state.weather.location_name = rev.name;
+                        document.getElementById('card-city-name').textContent = rev.name;
+                        const peekCity = document.getElementById('drawer-peek-city');
+                        if (peekCity) peekCity.textContent = rev.name;
+                        renderGFSPill();
+                        renderPresetStrip();
                     }
                 } catch (_) {}
             },
@@ -2737,8 +3483,17 @@
             const pageId = e.detail?.pageId;
             const isMap = pageId === 'p-map';
             document.body.classList.toggle('mode-map', isMap);
+            requestAnimationFrame(() => {
+                if (window.AUI && typeof window.AUI.refreshSegmentedControls === 'function') {
+                    window.AUI.refreshSegmentedControls();
+                }
+            });
             if (isMap) {
-                requestAnimationFrame(() => state.mapEngine && state.mapEngine.resize());
+                requestAnimationFrame(() => {
+                    if (state.mapEngine) state.mapEngine.resize();
+                    syncDrawerOffsetVar();
+                    renderLegend();
+                });
             } else {
                 stopPlayback();
                 if (pageId === 'p-forecast') {
@@ -2749,10 +3504,10 @@
                         ensureSubWeather(state.activeSubId, false);
                         ensureSubStorms(state.activeSubId, false);
                     }
-                } else if (pageId === 'p-gfs') {
-                    loadGFSMeta(false);
-                } else if (pageId === 'p-settings') {
+                } else if (pageId === 'p-push') {
                     loadPosterConfig();
+                } else if (pageId === 'p-settings') {
+                    loadGFSMeta(false);
                 }
             }
         });
@@ -2762,8 +3517,13 @@
 
         window.addEventListener('resize', () => {
             renderMiniSparkline();
+            renderLegend();
+            syncDrawerOffsetVar();
             if (!document.body.classList.contains('mode-map')) {
                 renderHourlyChart();
+                if (document.getElementById('p-subs')?.classList.contains('active')) {
+                    renderSubHourlyTable();
+                }
             }
         });
 

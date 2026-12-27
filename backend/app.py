@@ -13,12 +13,21 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from .astro_engine import AstroEngine, AuroraEngine
 from .cities_data import CITY_DIRECTORY
 from .config import DATA_DIR, FRONTEND_DIR, GFS_SYNC_INTERVAL_SECONDS, TEXTURE_DIR
 from .gfs_pipeline import GFSPipeline
 from .glow_engine import GlowEngine
 from .open_meteo import OpenMeteoService, PRESET_CITIES
 from .poster_bridge import PosterBridge
+from .quake_engine import QuakeEngine
+from .scenic_engine import ScenicEngine, evaluate_local_city_scenic
+from .space_events_engine import (
+    SolarFlareEngine,
+    StationPassEngine,
+    TyphoonEngine,
+    get_upcoming_celestial_events,
+)
 from .storm_tracker import StormTracker
 
 logging.basicConfig(
@@ -32,6 +41,13 @@ weather_service = OpenMeteoService()
 gfs_pipeline = GFSPipeline()
 storm_tracker = StormTracker()
 glow_engine = GlowEngine()
+astro_engine = AstroEngine()
+aurora_engine = AuroraEngine()
+scenic_engine = ScenicEngine()
+station_engine = StationPassEngine()
+flare_engine = SolarFlareEngine()
+typhoon_engine = TyphoonEngine()
+quake_engine = QuakeEngine()
 _sync_task: asyncio.Task[Any] | None = None
 _poster_task: asyncio.Task[Any] | None = None
 
@@ -58,6 +74,12 @@ class PosterConfigIn(BaseModel):
     enable_gfs_bulletin: bool = True
     enable_storm_tracker: bool = True
     enable_glow: bool = True
+    enable_astro: bool = True
+    enable_aurora: bool = True
+    enable_scenic: bool = True
+    enable_station_pass: bool = True
+    enable_typhoon: bool = True
+    enable_quake: bool = True
     live_card_interval_min: int = Field(default=30, ge=10, le=360)
     storm_interval_hours: int = Field(default=3, ge=1, le=24)
     morning_time: str = "07:30"
@@ -67,15 +89,35 @@ class PosterConfigIn(BaseModel):
     alert_temp_drop_c: float = Field(default=8.0, ge=2.0, le=30.0)
     alert_wind_ms: float = Field(default=12.0, ge=3.0, le=60.0)
     alert_aqi: int = Field(default=150, ge=50, le=500)
+    alert_cape: float = Field(default=1500.0, ge=300.0, le=5000.0)
+    alert_dust: float = Field(default=150.0, ge=30.0, le=2000.0)
     storm_snow_cm: float = Field(default=3.0, ge=0.5, le=100.0)
     storm_rain_mm: float = Field(default=35.0, ge=5.0, le=300.0)
     storm_cold_drop_c: float = Field(default=10.0, ge=4.0, le=30.0)
     storm_wind_ms: float = Field(default=14.0, ge=5.0, le=50.0)
     glow_threshold: int = Field(default=70, ge=30, le=95)
+    astro_threshold: int = Field(default=75, ge=30, le=95)
+    aurora_kp_threshold: float = Field(default=6.0, ge=4.0, le=9.0)
+    scenic_threshold: int = Field(default=70, ge=30, le=95)
+    station_min_elev: int = Field(default=35, ge=15, le=75)
+    glow_lead_min: int = Field(default=90, ge=30, le=180)
+    astro_eval_time: str = "19:30"
+    scenic_eval_time: str = "20:15"
+    typhoon_alert_km: int = Field(default=1500, ge=300, le=3000)
+    quake_china_mag: float = Field(default=4.5, ge=2.0, le=8.0)
+    quake_local_km: int = Field(default=500, ge=50, le=2000)
+    quake_local_mag: float = Field(default=3.0, ge=1.5, le=7.0)
+    quake_global_mag: float = Field(default=6.5, ge=4.5, le=9.0)
+    global_push_window_enabled: bool = False
+    global_push_start: str = "07:00"
+    global_push_end: str = "22:30"
+    global_window_action: str = "mute"
+    global_window_allow_critical: bool = True
+    module_settings: dict[str, dict[str, Any]] | None = None
 
 
 class PosterPushIn(BaseModel):
-    kind: str = Field(default="all")  # live_card | daily_brief | alert_test | gfs_bulletin | storm_tracker | glow | all
+    kind: str = Field(default="all")  # live_card | daily_brief | alert_test | gfs_bulletin | storm_tracker | glow | astro | aurora | scenic | station | typhoon | all
     city_name: str | None = None
     lat: float | None = Field(default=None, ge=-90.0, le=90.0)
     lon: float | None = Field(default=None, ge=-180.0, le=180.0)
@@ -102,6 +144,13 @@ poster_bridge = PosterBridge(
     subs_loader=_load_subscriptions,
     storm_tracker=storm_tracker,
     glow_engine=glow_engine,
+    astro_engine=astro_engine,
+    aurora_engine=aurora_engine,
+    scenic_engine=scenic_engine,
+    station_engine=station_engine,
+    flare_engine=flare_engine,
+    typhoon_engine=typhoon_engine,
+    quake_engine=quake_engine,
 )
 
 
@@ -141,7 +190,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="GFS Hybrid Weather",
+    title="AstroCast",
     version="1.2.0",
     lifespan=lifespan,
 )
@@ -321,19 +370,161 @@ async def get_glow_forecast(
     name: str | None = Query(default=None),
     refresh: bool = Query(default=False),
 ) -> dict[str, Any]:
-    """基于高/中/低云分层 + 太阳方位角上游 140/240km 光路检测计算未来 7 天朝霞与晚霞评分。"""
+    """基于高/中/低云分层 + 太阳方位角上游 140/240km 光路检测 + AOD 气溶胶计算未来 7 天朝霞与晚霞评分。"""
     aqi_val = None
+    aod_val = None
     try:
         wx = await weather_service.get_point_weather(lat=lat, lon=lon, name=name, force_refresh=False)
-        aqi_val = (wx.get("aqi") or {}).get("us_aqi")
+        aqi_obj = wx.get("aqi") or {}
+        aqi_val = aqi_obj.get("us_aqi")
+        aod_val = aqi_obj.get("aod")
     except Exception:
         aqi_val = None
+        aod_val = None
     try:
-        return await glow_engine.get_glow_forecast(
-            lat=lat, lon=lon, name=name or "", aqi_val=aqi_val, force_refresh=refresh
+        res, best_spots = await asyncio.gather(
+            glow_engine.get_glow_forecast(
+                lat=lat, lon=lon, name=name or "", aqi_val=aqi_val, aod_val=aod_val, force_refresh=refresh
+            ),
+            glow_engine.get_china_best_glow_spots(focus_kind="sunset", day_index=0, top_k=5, force_refresh=refresh),
         )
+        res["national_best_spots"] = best_spots
+        return res
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/api/scenic")
+async def get_scenic_forecast(
+    lat: float | None = Query(default=None, ge=-90.0, le=90.0),
+    lon: float | None = Query(default=None, ge=-180.0, le=180.0),
+    name: str | None = Query(default=None),
+    refresh: bool = Query(default=False),
+) -> dict[str, Any]:
+    """批量评估全国高山云海、日照金山、雾凇与赏雪最佳观赏地区 Top 5，并附带订阅城市本地观看指数。"""
+    try:
+        scenic_data = await scenic_engine.get_national_scenic_forecast(top_k=5, force_refresh=refresh)
+        if lat is not None and lon is not None:
+            targets = [{"name": name or f"{lat:.2f}°, {lon:.2f}°", "lat": lat, "lon": lon}]
+        else:
+            targets = _load_subscriptions()[:3]
+        local_list: list[dict[str, Any]] = []
+        for c in targets:
+            try:
+                wx = await weather_service.get_point_weather(c["lat"], c["lon"], name=c["name"], force_refresh=False)
+                local_list.append(evaluate_local_city_scenic(c, wx, scenic_data=scenic_data))
+            except Exception:
+                continue
+        return {**scenic_data, "local_cities": local_list}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/api/astro")
+async def get_astro_forecast(
+    lat: float = Query(..., ge=-90.0, le=90.0),
+    lon: float = Query(..., ge=-180.0, le=180.0),
+    name: str | None = Query(default=None),
+    refresh: bool = Query(default=False),
+) -> dict[str, Any]:
+    """评估指定城市今夜天文观星评分、连续晴空观测窗、月相照明率、活跃流星雨、稀缺天象、空间站过境及全国最佳观看地区 Top 5。"""
+    try:
+        wx, best_spots = await asyncio.gather(
+            weather_service.get_point_weather(lat=lat, lon=lon, name=name, force_refresh=refresh),
+            astro_engine.get_china_best_spots(top_k=5, force_refresh=refresh),
+        )
+        res = astro_engine.evaluate_tonight(wx)
+        res["national_best_spots"] = best_spots
+        res["celestial_events"] = get_upcoming_celestial_events(window_days=10)
+        res["station_passes"] = await station_engine.get_visible_passes(
+            lat=lat, lon=lon, min_elev=float(poster_bridge.config.get("station_min_elev") or 35), wx=wx, force_refresh=refresh
+        )
+        return res
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/api/aurora")
+async def get_aurora_forecast(
+    lat: float = Query(default=39.9042, ge=-90.0, le=90.0),
+    lon: float = Query(default=116.4074, ge=-180.0, le=180.0),
+    name: str | None = Query(default=None),
+    refresh: bool = Query(default=False),
+) -> dict[str, Any]:
+    """查询 NOAA SWPC 实时与未来 24h 地磁暴 Kp 指数、太阳耀斑前置监测、本地极光研判及全国最佳极光观测地 Top 5。"""
+    avg_night_cloud = None
+    try:
+        wx = await weather_service.get_point_weather(lat=lat, lon=lon, name=name, force_refresh=False)
+        avg_night_cloud = (astro_engine.evaluate_tonight(wx).get("factors") or {}).get("avg_cloud_pct")
+    except Exception:
+        avg_night_cloud = None
+    try:
+        res, flare = await asyncio.gather(
+            aurora_engine.get_aurora_status(
+                lat=lat, lon=lon, name=name or "", avg_night_cloud=avg_night_cloud, force_refresh=refresh
+            ),
+            flare_engine.get_solar_flare_status(force_refresh=refresh),
+        )
+        res["solar_flare"] = flare
+        res["national_best_spots"] = await aurora_engine.get_china_best_aurora_spots(
+            peak_kp=float(res.get("peak_kp_12h") or 0.0), top_k=5, force_refresh=refresh
+        )
+        return res
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/api/space/passes")
+async def get_station_passes(
+    lat: float = Query(..., ge=-90.0, le=90.0),
+    lon: float = Query(..., ge=-180.0, le=180.0),
+    min_elev: float = Query(default=35.0, ge=10.0, le=75.0),
+    refresh: bool = Query(default=False),
+) -> dict[str, Any]:
+    """预报未来 48h 中国空间站（天宫 CSS）与国际空间站（ISS）在指定坐标及全国 12 大代表城市的肉眼可见过境窗口。"""
+    wx = None
+    try:
+        wx = await weather_service.get_point_weather(lat=lat, lon=lon, force_refresh=False)
+    except Exception:
+        wx = None
+    passes, china_passes = await asyncio.gather(
+        station_engine.get_visible_passes(lat=lat, lon=lon, min_elev=min_elev, hours=48, wx=wx, force_refresh=refresh),
+        station_engine.get_china_station_passes(hours=48, min_elev=min(30.0, min_elev), force_refresh=refresh),
+    )
+    return {"lat": lat, "lon": lon, "min_elev": min_elev, "passes": passes, "china_passes": china_passes}
+
+
+@app.get("/api/space/events")
+async def get_space_events(refresh: bool = Query(default=False)) -> dict[str, Any]:
+    """查询未来 30 天稀缺天象日历与 NOAA 太阳 X 射线耀斑实时监测。"""
+    flare = await flare_engine.get_solar_flare_status(force_refresh=refresh)
+    return {
+        "celestial_events": get_upcoming_celestial_events(window_days=30),
+        "solar_flare": flare,
+    }
+
+
+@app.get("/api/typhoons")
+async def get_active_typhoons(
+    lat: float = Query(default=30.39, ge=-90.0, le=90.0),
+    lon: float = Query(default=114.89, ge=-180.0, le=180.0),
+    refresh: bool = Query(default=False),
+) -> dict[str, Any]:
+    """查询西北太平洋与南海当前活跃台风及距参考坐标的距离与影响研判。"""
+    return await typhoon_engine.get_active_typhoons(ref_lat=lat, ref_lon=lon, force_refresh=refresh)
+
+
+@app.get("/api/earthquakes")
+async def get_earthquake_monitor(
+    lat: float = Query(default=30.39, ge=-90.0, le=90.0),
+    lon: float = Query(default=114.89, ge=-180.0, le=180.0),
+    name: str | None = Query(default=None),
+    refresh: bool = Query(default=False),
+) -> dict[str, Any]:
+    """查询 CENC + USGS 双源实时地震速报、中国（含港澳台）实时地震活动与本地预估烈度。"""
+    return await quake_engine.get_earthquake_monitor(
+        lat=lat, lon=lon, name=name or "", cfg=poster_bridge.config, force_refresh=refresh
+    )
 
 
 @app.get("/api/storms")

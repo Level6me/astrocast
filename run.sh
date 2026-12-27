@@ -6,4 +6,4 @@ HOST="${HOST:-0.0.0.0}"
 PORT="${PORT:-8080}"
 
 cd "$ROOT_DIR"
-exec "$ROOT_DIR/.venv/bin/uvicorn" backend.app:app --host "$HOST" --port "$PORT"
+exec "$ROOT_DIR/.venv/bin/python" -m uvicorn backend.app:app --host "$HOST" --port "$PORT"

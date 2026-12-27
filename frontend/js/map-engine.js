@@ -406,9 +406,16 @@
                     layout: {
                         visibility: this.cnLabelsEnabled ? 'visible' : 'none',
                     },
-                    paint: {
-                        'raster-opacity': this.isDark ? 0.88 : 0.96,
-                    },
+                    paint: this.isDark
+                        ? {
+                              'raster-opacity': 0.9,
+                              'raster-brightness-min': 0.16,
+                              'raster-contrast': 0.25,
+                              'raster-saturation': -0.2,
+                          }
+                        : {
+                              'raster-opacity': 0.96,
+                          },
                 });
             }
         }
@@ -552,15 +559,8 @@
             this._seedParticles();
         }
 
-        async setFrame(frameMeta, ranges) {
-            if (!frameMeta || !ranges) return;
-            if (!this.ranges) {
-                this.ranges = ranges;
-                for (const k of Object.keys(LAYER_META)) {
-                    this.luts[k] = buildHighResLUT(k, ranges);
-                }
-            }
-
+        async _decodeFrame(frameMeta) {
+            if (!frameMeta) return null;
             const cacheKey = `${frameMeta.wind_temp_url}|${frameMeta.precip_press_url}|${frameMeta.snow_url || ''}|${frameMeta.acc_url || ''}`;
             let decoded = this.frameCache.get(cacheKey);
             if (!decoded) {
@@ -590,6 +590,27 @@
                 this.frameCache.delete(cacheKey);
                 this.frameCache.set(cacheKey, decoded);
             }
+            return decoded;
+        }
+
+        prefetchFrame(frameMeta) {
+            if (!frameMeta) return;
+            const cacheKey = `${frameMeta.wind_temp_url}|${frameMeta.precip_press_url}|${frameMeta.snow_url || ''}|${frameMeta.acc_url || ''}`;
+            if (this.frameCache.has(cacheKey)) return;
+            this._decodeFrame(frameMeta).catch(() => {});
+        }
+
+        async setFrame(frameMeta, ranges) {
+            if (!frameMeta || !ranges) return;
+            if (!this.ranges) {
+                this.ranges = ranges;
+                for (const k of Object.keys(LAYER_META)) {
+                    this.luts[k] = buildHighResLUT(k, ranges);
+                }
+            }
+
+            const decoded = await this._decodeFrame(frameMeta);
+            if (!decoded) return;
 
             this.activeFrame = decoded;
             this._renderViewportHD();
@@ -872,6 +893,20 @@
             return null;
         }
 
+        _formatExtremaValue(val) {
+            let v = Number(val);
+            if (this.layer === 'temp') {
+                if (this.units.tempUnit === 'F') v = (v * 9) / 5 + 32;
+                return `${Math.round(v)}°`;
+            }
+            if (this.layer === 'wind') {
+                if (this.units.windUnit === 'kmh') v *= 3.6;
+                else if (this.units.windUnit === 'kt') v *= 1.94384;
+                return v >= 10 ? String(Math.round(v)) : v.toFixed(1);
+            }
+            return v >= 10 ? String(Math.round(v)) : v.toFixed(1);
+        }
+
         renderDataLabels() {
             if (!this.labelsCtx || !this.map) return;
             const ctx = this.labelsCtx;
@@ -883,13 +918,27 @@
                 return;
             }
 
+            // 动态避让顶部工具栏、右上角实时探针（桌面端）与底部三段式抽屉真实高度
+            const topBarEl = document.querySelector('.map-top-bar');
+            const topSafe = topBarEl ? Math.max(96, Math.ceil(topBarEl.getBoundingClientRect().bottom + 10)) : 108;
+            const drawerEl = document.getElementById('wx-bottom-drawer');
+            let bottomLimit = h - 180;
+            if (drawerEl) {
+                const dr = drawerEl.getBoundingClientRect();
+                if (dr.top > 120 && dr.top < h) {
+                    bottomLimit = Math.min(h - 90, Math.floor(dr.top - 12));
+                }
+            }
+            const probeEl = document.getElementById('wx-probe-pill');
+            const probeVisible = w > 900 && probeEl && probeEl.classList.contains('visible');
+
             const placed = [];
             const minDistX = 72;
             const minDistY = 32;
 
             const canPlace = (px, py, dx = minDistX, dy = minDistY) => {
-                if (px < 40 || px > w - 40 || py < 82 || py > h - 190) return false;
-                if (w > 820 && px < 336 && py < 430) return false;
+                if (px < 40 || px > w - 40 || py < topSafe || py > bottomLimit) return false;
+                if (probeVisible && px > w - 242 && py < topSafe + 185) return false;
                 for (let i = 0; i < placed.length; i++) {
                     if (Math.abs(placed[i][0] - px) < dx && Math.abs(placed[i][1] - py) < dy) {
                         return false;
@@ -899,17 +948,17 @@
             };
 
             const meta = LAYER_META[this.layer];
-            if (meta && meta.extremaMin !== null) {
+            if (meta && meta.extremaMin !== null && bottomLimit > topSafe + 40) {
                 const candidates = [];
                 const gx = 16;
                 const gy = 10;
                 const sx = (w - 100) / gx;
-                const sy = (h - 280) / gy;
+                const sy = Math.max(20, (bottomLimit - topSafe) / gy);
                 for (let r = 0; r < gy; r++) {
                     for (let c = 0; c < gx; c++) {
                         const px = 50 + (c + 0.5) * sx;
-                        const py = 96 + (r + 0.5) * sy;
-                        if (w > 820 && px < 336 && py < 430) continue;
+                        const py = topSafe + (r + 0.5) * sy;
+                        if (probeVisible && px > w - 242 && py < topSafe + 185) continue;
                         const ll = this.map.unproject([px, py]);
                         if (ll.lat > 78 || ll.lat < -72) continue;
                         const normLon = ((((ll.lng + 180) % 360) + 360) % 360) - 180;
@@ -926,7 +975,7 @@
                 for (const cand of candidates) {
                     if (peakCount >= 4) break;
                     if (!canPlace(cand.px, cand.py, 130, 90)) continue;
-                    const label = cand.val >= 10 ? String(Math.round(cand.val)) : cand.val.toFixed(1);
+                    const label = this._formatExtremaValue(cand.val);
                     ctx.save();
                     ctx.font = '900 17px ui-monospace, SFMono-Regular, Menlo, monospace';
                     ctx.textAlign = 'center';

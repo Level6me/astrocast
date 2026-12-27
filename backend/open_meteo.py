@@ -57,7 +57,7 @@ class OpenMeteoService:
             self._client = httpx.AsyncClient(
                 timeout=httpx.Timeout(12.0, connect=6.0),
                 limits=httpx.Limits(max_connections=30, max_keepalive_connections=15),
-                headers={"User-Agent": "GFS-Hybrid-Weather/1.1"},
+                headers={"User-Agent": "AstroCast/2.0"},
             )
         return self._client
 
@@ -131,6 +131,8 @@ class OpenMeteoService:
                 "wind_direction_10m",
                 "wind_gusts_10m",
                 "uv_index",
+                "cape",
+                "freezing_level_height",
             ]),
             "daily": ",".join([
                 "weather_code",
@@ -166,6 +168,8 @@ class OpenMeteoService:
                 "sulphur_dioxide",
                 "ozone",
                 "uv_index",
+                "dust",
+                "aerosol_optical_depth",
             ]),
             "timezone": "auto",
         }
@@ -230,6 +234,8 @@ class OpenMeteoService:
                 "wind_dir": _pick(hourly_raw, "wind_direction_10m", idx),
                 "wind_gusts": _pick(hourly_raw, "wind_gusts_10m", idx),
                 "uv": _pick(hourly_raw, "uv_index", idx),
+                "cape": _pick(hourly_raw, "cape", idx),
+                "freezing_level_height": _pick(hourly_raw, "freezing_level_height", idx),
                 "weather_code": code,
                 "weather_text": htext,
                 "weather_icon": hicon,
@@ -318,6 +324,8 @@ class OpenMeteoService:
                 "uv": aqi_data.get("uv_index") if aqi_data.get("uv_index") is not None else (hourly_list[0]["uv"] if hourly_list else None),
                 "visibility": hourly_list[0]["visibility"] if hourly_list else None,
                 "dew_point": hourly_list[0]["dew_point"] if hourly_list else None,
+                "cape": hourly_list[0]["cape"] if hourly_list else None,
+                "freezing_level_height": hourly_list[0]["freezing_level_height"] if hourly_list else None,
             },
             "aqi": {
                 "us_aqi": us_aqi,
@@ -330,6 +338,8 @@ class OpenMeteoService:
                 "no2": aqi_data.get("nitrogen_dioxide"),
                 "so2": aqi_data.get("sulphur_dioxide"),
                 "co": aqi_data.get("carbon_monoxide"),
+                "dust": aqi_data.get("dust"),
+                "aod": aqi_data.get("aerosol_optical_depth"),
             },
             "hourly": hourly_list,
             "daily": daily_list,
@@ -430,7 +440,7 @@ class OpenMeteoService:
                         "accept-language": "zh-CN",
                         "limit": min(count, 6),
                     },
-                    headers={"User-Agent": "GFS-Hybrid-Weather/1.3 (geocoding-service)"},
+                    headers={"User-Agent": "AstroCast/2.0 (geocoding-service)"},
                     timeout=3.0,
                 )
                 if resp.status_code != 200:
@@ -564,7 +574,7 @@ class OpenMeteoService:
                     "accept-language": "zh-CN",
                     "zoom": 12,
                 },
-                headers={"User-Agent": "GFS-Hybrid-Weather/1.5 (reverse-geocoding)"},
+                headers={"User-Agent": "AstroCast/2.0 (reverse-geocoding)"},
                 timeout=4.0,
             )
             if resp.status_code == 200:

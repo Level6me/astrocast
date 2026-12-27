@@ -183,7 +183,7 @@ def _fetch_tile(kind: str, z: int, tx: int, ty: int) -> Image.Image | None:
         try:
             resp = httpx.get(
                 url,
-                headers={"User-Agent": "GFS-Hybrid-Weather/1.5 (https://github.com/Level6me)"},
+                headers={"User-Agent": "AstroCast/2.0 (https://github.com/Level6me/astrocast)"},
                 timeout=httpx.Timeout(8.0, connect=4.0),
             )
             if resp.status_code == 200 and len(resp.content) > 150:

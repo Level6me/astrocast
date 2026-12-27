@@ -14,6 +14,22 @@ from .open_meteo import FORECAST_URL
 logger = logging.getLogger("gfs.glow")
 CST = timezone(timedelta(hours=8))
 
+# 全国 12 大经典朝霞 / 晚霞（火烧云）出片地标
+CHINA_GLOW_SPOTS: list[dict[str, Any]] = [
+    {"name": "厦门环岛路", "region": "华东", "lat": 24.44, "lon": 118.14},
+    {"name": "青岛栈桥", "region": "华东", "lat": 36.06, "lon": 120.32},
+    {"name": "三亚海棠湾", "region": "华南", "lat": 18.36, "lon": 109.74},
+    {"name": "云南大理洱海", "region": "西南", "lat": 25.70, "lon": 100.19},
+    {"name": "青海湖二郎剑", "region": "西北", "lat": 36.60, "lon": 100.48},
+    {"name": "杭州西湖", "region": "华东", "lat": 30.25, "lon": 120.14},
+    {"name": "上海外滩", "region": "华东", "lat": 31.24, "lon": 121.49},
+    {"name": "北京景山", "region": "华北", "lat": 39.92, "lon": 116.39},
+    {"name": "深圳湾海滨", "region": "华南", "lat": 22.52, "lon": 113.95},
+    {"name": "重庆南山", "region": "西南", "lat": 29.55, "lon": 106.62},
+    {"name": "武汉东湖", "region": "华中", "lat": 30.55, "lon": 114.40},
+    {"name": "桂林漓江", "region": "华南", "lat": 24.97, "lon": 110.49},
+]
+
 
 def calc_solar_azimuth(lat_deg: float, date_str: str, is_sunset: bool = True) -> float:
     """
@@ -118,6 +134,7 @@ def _score_single_event(
     sun_iso: str,
     is_sunset: bool,
     aqi_val: float | None,
+    aod_val: float | None = None,
 ) -> dict[str, Any]:
     """根据本地高/中/低云分层 + 上游 140km/240km 光路开窗 + 通透度计算 0~100 霞光评分。"""
     low_c = _safe_float(local_h.get("cloud_cover_low"), idx, 0.0)
@@ -166,7 +183,17 @@ def _score_single_event(
             aqi_pen = min(28.0, (aqi_val - 150.0) * 0.2)
         elif aqi_val > 100:
             aqi_pen = (aqi_val - 100.0) * 0.12
-    clarity_score = max(10.0, min(100.0, vis_score * 0.55 + rh_score * 0.45 - aqi_pen))
+    aod_adj = 0.0
+    if aod_val is not None:
+        try:
+            aod_f = float(aod_val)
+            if aod_f < 0.25:
+                aod_adj = 6.0
+            elif aod_f > 0.60:
+                aod_adj = -min(24.0, (aod_f - 0.60) * 32.0)
+        except (TypeError, ValueError):
+            aod_adj = 0.0
+    clarity_score = max(10.0, min(100.0, vis_score * 0.55 + rh_score * 0.45 - aqi_pen + aod_adj))
 
     # 4. 加权合成 + 本地低云/降水修正 + 雨后初晴彩蛋
     raw = (
@@ -224,6 +251,14 @@ def _score_single_event(
         reasons.append(f"本地低云偏厚({int(round(low_c))}%)")
     if post_rain_bonus:
         reasons.append("雨后初晴易出大霞")
+    if aod_val is not None:
+        try:
+            if float(aod_val) < 0.25:
+                reasons.append(f"气溶胶低({float(aod_val):.2f})色彩通透")
+            elif float(aod_val) > 0.70:
+                reasons.append(f"气溶胶偏高({float(aod_val):.2f})略显灰蒙")
+        except (TypeError, ValueError):
+            pass
     if precip_now >= 0.3:
         reasons.append("有降水干扰")
 
@@ -251,6 +286,7 @@ def _score_single_event(
             "light_path": int(round(light_path_score)),
             "clarity": int(round(clarity_score)),
             "canvas": int(round(canvas_score)),
+            "aod": round(float(aod_val), 2) if aod_val is not None else None,
         },
     }
 
@@ -361,11 +397,41 @@ def build_glow_html_block(glow_data: dict[str, Any], focus_kind: str = "sunset")
         f"</div>"
     )
 
+    # 4. 全国最佳朝霞 / 晚霞（火烧云）出片地 Top 5 榜单（可选）
+    national_spots = glow_data.get("national_best_spots") or []
+    national_html = ""
+    if national_spots:
+        spot_rows = []
+        for rank_i, sp in enumerate(national_spots[:5], start=1):
+            sc = int(sp.get("score") or 0)
+            sc_col = "#ff375f" if sc >= 85 else ("#ff6b35" if sc >= 70 else "#ff9500")
+            border_s = "border-bottom:1px solid rgba(120,120,128,0.12);" if rank_i < min(5, len(national_spots)) else ""
+            region_str = f"[{sp.get('region')}] " if sp.get("region") else ""
+            spot_rows.append(
+                f"<div style='display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 2px;{border_s}font-size:11px'>"
+                f"<div style='min-width:0'>"
+                f"<span style='font-weight:700'>{rank_i}. {html.escape(region_str + str(sp.get('name', '')))}</span>"
+                f"<span style='color:#8e8e93;font-size:10px;margin-left:5px'>{html.escape(str(sp.get('window', '')))} · {html.escape(str(sp.get('level', '')))}</span>"
+                f"</div>"
+                f"<span style='font-family:monospace;font-weight:700;color:{sc_col};flex-shrink:0'>{sc}分</span>"
+                f"</div>"
+            )
+        national_html = (
+            f"<div style='margin-top:10px;padding-top:10px;border-top:1px solid rgba(120,120,128,0.16)'>"
+            f"<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:4px'>"
+            f"<strong style='font-size:12px'>🗺️ 全国最佳{ev['kind_label']}出片地 Top {min(5, len(national_spots))}</strong>"
+            f"<span style='font-size:10px;color:#8e8e93'>12大地标实时火烧云指数</span>"
+            f"</div>"
+            f"{''.join(spot_rows)}"
+            f"</div>"
+        )
+
     body = (
         f"<section style='border:1px solid rgba(120,120,128,0.18);border-radius:14px;padding:12px 14px'>"
         f"{sky_strip}"
         f"{factors_html}"
         f"{week_html}"
+        f"{national_html}"
         f"</section>"
     )
     return {"type": "html", "mode": "inline", "html": body}
@@ -376,6 +442,88 @@ class GlowEngine:
 
     def __init__(self) -> None:
         self._cache = TTLCache(max_items=256, default_ttl=1800)
+        self._national_cache = TTLCache(max_items=8, default_ttl=1800)
+
+    @staticmethod
+    def rank_china_glow_from_batch(
+        spots: list[dict[str, Any]],
+        raw_list: list[dict[str, Any]],
+        focus_kind: str = "sunset",
+        day_index: int = 0,
+        top_k: int = 5,
+    ) -> list[dict[str, Any]]:
+        """对批量拉取的全国 12 大拍霞地标进行朝/晚霞打分并排序返回 Top K。"""
+        is_sunset = focus_kind != "sunrise"
+        ranked: list[dict[str, Any]] = []
+        for idx, spot in enumerate(spots):
+            if idx >= len(raw_list):
+                break
+            fc = raw_list[idx] or {}
+            local_h = fc.get("hourly") or {}
+            times = local_h.get("time") or []
+            time_to_idx = {t[:13]: i for i, t in enumerate(times)}
+            daily = fc.get("daily") or {}
+            d_dates = daily.get("time") or []
+            d_sr = daily.get("sunrise") or []
+            d_ss = daily.get("sunset") or []
+            di = min(day_index, max(0, len(d_dates) - 1)) if d_dates else 0
+            d_str = d_dates[di] if d_dates else datetime.now(CST).strftime("%Y-%m-%d")
+            sun_arr = d_ss if is_sunset else d_sr
+            sun_iso = (sun_arr[di] if di < len(sun_arr) and sun_arr[di] else f"{d_str}T{'17:30' if is_sunset else '06:45'}")
+            h_idx = time_to_idx.get(sun_iso[:13], 0) if len(sun_iso) >= 13 else 0
+            ev = _score_single_event(local_h, local_h, local_h, h_idx, sun_iso, is_sunset=is_sunset, aqi_val=None, aod_val=None)
+            ranked.append({
+                "name": spot["name"],
+                "region": spot.get("region", ""),
+                "lat": spot["lat"],
+                "lon": spot["lon"],
+                "score": ev["score"],
+                "level": ev["level"],
+                "window": ev["window"],
+                "sun_time": ev["sun_time"],
+                "palette_name": ev["palette_name"],
+            })
+        ranked.sort(key=lambda x: (-int(x["score"]), x["name"]))
+        return ranked[:top_k]
+
+    async def get_china_best_glow_spots(
+        self,
+        focus_kind: str = "sunset",
+        day_index: int = 0,
+        top_k: int = 5,
+        force_refresh: bool = False,
+    ) -> list[dict[str, Any]]:
+        """单次批量查询全国 12 大地标，返回今日/明日最佳朝晚霞（火烧云）出片地 Top K。"""
+        ckey = f"china:glow:{focus_kind}:{day_index}:{top_k}"
+        if not force_refresh:
+            cached = self._national_cache.get(ckey)
+            if cached is not None:
+                return list(cached)
+
+        params = {
+            "latitude": ",".join(str(s["lat"]) for s in CHINA_GLOW_SPOTS),
+            "longitude": ",".join(str(s["lon"]) for s in CHINA_GLOW_SPOTS),
+            "hourly": "cloud_cover_low,cloud_cover_mid,cloud_cover_high,precipitation,visibility,relative_humidity_2m",
+            "daily": "sunrise,sunset",
+            "forecast_days": 2,
+            "timezone": "Asia/Shanghai",
+        }
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=5.0)) as client:
+                resp = await client.get(FORECAST_URL, params=params)
+                resp.raise_for_status()
+                raw_list = resp.json()
+            if isinstance(raw_list, dict):
+                raw_list = [raw_list]
+            ranked = self.rank_china_glow_from_batch(
+                CHINA_GLOW_SPOTS, raw_list, focus_kind=focus_kind, day_index=day_index, top_k=top_k
+            )
+            if ranked:
+                self._national_cache.set(ckey, ranked)
+            return ranked
+        except Exception as exc:
+            logger.warning("National glow spots fetch failed: %s", exc)
+            return []
 
     async def get_glow_forecast(
         self,
@@ -383,6 +531,7 @@ class GlowEngine:
         lon: float,
         name: str = "",
         aqi_val: float | None = None,
+        aod_val: float | None = None,
         force_refresh: bool = False,
     ) -> dict[str, Any]:
         q_lat, q_lon = quantize_coord(lat, lon, 0.1)
@@ -449,8 +598,16 @@ class GlowEngine:
             sr_idx = _nearest_hour_idx(sr_iso)
             ss_idx = _nearest_hour_idx(ss_iso)
 
-            sr_ev = _score_single_event(local_h, sr_near_h, sr_far_h, sr_idx, sr_iso, is_sunset=False, aqi_val=aqi_val if i == 0 else None)
-            ss_ev = _score_single_event(local_h, ss_near_h, ss_far_h, ss_idx, ss_iso, is_sunset=True, aqi_val=aqi_val if i == 0 else None)
+            sr_ev = _score_single_event(
+                local_h, sr_near_h, sr_far_h, sr_idx, sr_iso, is_sunset=False,
+                aqi_val=aqi_val if i == 0 else None,
+                aod_val=aod_val if i == 0 else None,
+            )
+            ss_ev = _score_single_event(
+                local_h, ss_near_h, ss_far_h, ss_idx, ss_iso, is_sunset=True,
+                aqi_val=aqi_val if i == 0 else None,
+                aod_val=aod_val if i == 0 else None,
+            )
             days_out.append({
                 "date": d_str,
                 "sunrise": sr_ev,

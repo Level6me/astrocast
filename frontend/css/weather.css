@@ -96,8 +96,9 @@ body.mode-map .app-shell-container {
 }
 
 .maplibregl-ctrl-bottom-right {
-    bottom: calc(140px + env(safe-area-inset-bottom, 0px)) !important;
+    bottom: calc(var(--drawer-offset, 152px) + 54px + env(safe-area-inset-bottom, 0px)) !important;
     right: 12px !important;
+    transition: bottom 0.28s var(--ease-spring);
 }
 
 .maplibregl-ctrl-bottom-left {
@@ -113,16 +114,16 @@ body.mode-map .app-shell-container {
     box-shadow: var(--shadow-lg), var(--glass-rim);
 }
 
-/* Map Top Overlay Bar: Clean 2-Row Layout */
+/* Map Top Overlay Bar: Compact 2-Row Layout */
 .map-top-bar {
     position: absolute;
-    top: calc(12px + env(safe-area-inset-top, 0px));
+    top: calc(10px + env(safe-area-inset-top, 0px));
     left: 12px;
     right: 12px;
     z-index: 30;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
     pointer-events: none;
 }
 
@@ -138,17 +139,41 @@ body.mode-map .app-shell-container {
     pointer-events: auto;
 }
 
-.wx-theme-top-btn {
-    height: 40px;
-    padding: 0 13px;
+.map-top-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     flex-shrink: 0;
 }
 
-/* Bottom-Right Floating GPS Locate Button */
+.wx-gfs-chip {
+    height: 38px;
+    padding: 0 11px;
+    font-size: 11px;
+    font-weight: 700;
+    gap: 6px;
+    white-space: nowrap;
+}
+
+.wx-gfs-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--warning);
+    flex-shrink: 0;
+}
+
+.wx-theme-top-btn {
+    height: 38px;
+    padding: 0 12px;
+    flex-shrink: 0;
+}
+
+/* Bottom-Right Floating GPS Locate Button — Dynamically Tracks Drawer Top */
 .wx-locate-fab {
     position: absolute;
     right: 12px;
-    bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--drawer-offset, 152px) + 8px + env(safe-area-inset-bottom, 0px));
     width: 40px;
     height: 40px;
     border-radius: 50%;
@@ -158,7 +183,7 @@ body.mode-map .app-shell-container {
     justify-content: center;
     cursor: pointer;
     z-index: 25;
-    transition: transform 0.16s var(--ease-spring), color 0.18s ease;
+    transition: bottom 0.28s var(--ease-spring), transform 0.16s var(--ease-spring), color 0.18s ease;
 }
 
 .wx-locate-fab:active {
@@ -288,14 +313,21 @@ body.mode-map .app-shell-container {
     flex-shrink: 0;
 }
 
-/* Layer Switcher Bar on Map — Horizontally Scrollable, Zero Text Truncation */
+/* Layer Switcher Bar + Mobile Overlay Options Popover */
+.wx-layer-row {
+    position: relative;
+    width: fit-content;
+    max-width: 100%;
+    pointer-events: auto;
+}
+
 .wx-layer-bar {
     pointer-events: auto;
-    padding: 4px 6px;
-    border-radius: 15px;
+    padding: 3px 5px;
+    border-radius: 14px;
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     max-width: 100%;
     width: fit-content;
     overflow-x: auto;
@@ -311,15 +343,15 @@ body.mode-map .app-shell-container {
 .wx-layer-bar .segmented-control {
     background: transparent;
     padding: 0;
-    height: 32px;
+    height: 30px;
     flex-shrink: 0;
 }
 
 .wx-layer-bar .segment-btn {
-    padding: 0 10px;
+    padding: 0 9px;
     font-size: 12px;
     font-weight: 600;
-    height: 32px;
+    height: 30px;
     white-space: nowrap;
     flex-shrink: 0;
 }
@@ -327,53 +359,91 @@ body.mode-map .app-shell-container {
 .wx-layer-toggles {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     flex-shrink: 0;
-    padding-left: 4px;
+    padding-left: 5px;
     border-left: 0.5px solid var(--border);
 }
 
 .wx-layer-toggles .pill-btn {
-    height: 30px;
-    padding: 0 9px;
+    height: 28px;
+    padding: 0 8px;
     font-size: 11px;
     white-space: nowrap;
     flex-shrink: 0;
 }
 
-/* Swipeable Bottom Sheet Drawer (Combines Point Card + Timeline Card) */
+.wx-layer-more-btn {
+    display: none;
+    height: 28px;
+    width: 30px;
+    padding: 0;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    border-left: 0.5px solid var(--border);
+    border-radius: 10px;
+}
+
+.wx-layer-popover {
+    display: none;
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    padding: 8px;
+    border-radius: 14px;
+    z-index: 60;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    min-width: 190px;
+}
+
+.wx-layer-popover.open {
+    display: grid;
+}
+
+.wx-layer-popover .pill-btn {
+    height: 32px;
+    font-size: 12px;
+    justify-content: center;
+}
+
+/* Unified Tri-State Physical Snap Bottom Drawer (collapsed / peek / expanded) */
 .wx-bottom-drawer {
     position: absolute;
-    bottom: calc(86px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
     left: 50%;
-    transform: translateX(-50%);
+    transform: translate3d(-50%, 0, 0);
     width: min(740px, calc(100vw - 20px));
     z-index: 22;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 6px;
     pointer-events: none;
-    transition: transform 0.3s var(--ease-spring);
+    transition: transform 0.28s var(--ease-spring);
+    will-change: transform;
 }
 
 .wx-bottom-drawer.dragging {
     transition: none;
 }
 
-.wx-drawer-handle {
+.wx-drawer-sheet {
     pointer-events: auto;
-    display: inline-flex;
+    width: 100%;
+    border-radius: 20px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.wx-drawer-handle {
+    display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 3px;
-    padding: 6px 16px 5px;
-    border-radius: 99px;
+    padding: 7px 14px 5px;
     cursor: grab;
     user-select: none;
     touch-action: none;
-    min-width: 148px;
 }
 
 .wx-drawer-handle:active {
@@ -381,14 +451,14 @@ body.mode-map .app-shell-container {
 }
 
 .wx-drawer-grabber {
-    width: 36px;
+    width: 38px;
     height: 4px;
     border-radius: 99px;
     background: var(--fill-primary);
 }
 
 .wx-drawer-peek {
-    display: flex;
+    display: none;
     align-items: center;
     gap: 7px;
     font-size: 11px;
@@ -396,67 +466,89 @@ body.mode-map .app-shell-container {
     color: var(--text);
 }
 
+.wx-drawer-peek-gfs {
+    color: var(--accent);
+    font-weight: 700;
+}
+
+.wx-bottom-drawer[data-state="collapsed"] .wx-drawer-peek {
+    display: flex;
+}
+
 .wx-drawer-chevron {
     font-size: 13px;
     line-height: 1;
     color: var(--text-sec);
-    transition: transform 0.25s var(--ease-spring);
+    transition: transform 0.24s var(--ease-spring);
 }
 
-.wx-bottom-drawer[data-state="hidden"] .wx-drawer-chevron {
+.wx-bottom-drawer[data-state="expanded"] .wx-drawer-chevron {
     transform: rotate(180deg);
 }
 
 .wx-drawer-content {
     width: 100%;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    pointer-events: auto;
-    max-height: 62vh;
     overflow-y: auto;
     overflow-x: hidden;
+    overscroll-behavior: contain;
     scrollbar-width: none;
-    transition: max-height 0.32s var(--ease-spring), opacity 0.22s ease, transform 0.32s var(--ease-spring);
+    -webkit-overflow-scrolling: touch;
 }
 
 .wx-drawer-content::-webkit-scrollbar {
     display: none;
 }
 
-.wx-bottom-drawer[data-state="hidden"] .wx-drawer-content {
-    max-height: 0;
-    opacity: 0;
-    transform: translateY(18px);
-    pointer-events: none;
-    margin: 0;
+/* State 1: collapsed — hide point card, keep slim timeline visible (>78% map viewport) */
+.wx-bottom-drawer[data-state="collapsed"] .wx-drawer-content {
+    display: none;
 }
 
-/* Map Weather Point Card inside Drawer */
+.wx-bottom-drawer[data-state="collapsed"] .wx-legend-row,
+.wx-bottom-drawer[data-state="collapsed"] .wx-ticks {
+    display: none;
+}
+
+/* State 2: peek — show compact city summary header + timeline + legend */
+.wx-bottom-drawer[data-state="peek"] .wx-point-body {
+    display: none;
+}
+
+/* State 3: expanded — show full point weather metrics & 24h sparkline */
+.wx-bottom-drawer[data-state="expanded"] .wx-drawer-content {
+    max-height: 46vh;
+}
+
+.wx-bottom-drawer[data-state="expanded"] #card-temp-mini {
+    display: none;
+}
+
+/* Point Weather Card inside Unified Sheet */
 .wx-point-card {
     position: relative;
     width: 100%;
-    border-radius: var(--radius-card);
-    padding: 12px 14px;
-}
-
-.wx-point-card.collapsed .wx-point-body {
-    display: none;
-}
-
-.wx-point-card:not(.collapsed) #card-temp-mini {
-    display: none;
-}
-
-.wx-point-card:not(.collapsed) #btn-collapse-card svg {
-    transform: rotate(180deg);
+    padding: 4px 14px 10px;
+    border-bottom: 0.5px solid var(--border-subtle);
 }
 
 .wx-point-head {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     gap: 8px;
+}
+
+.wx-point-head-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+#card-temp-mini {
+    font-size: 20px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
 }
 
 .wx-point-title {
@@ -620,26 +712,25 @@ body.mode-map .app-shell-container {
     font-variant-numeric: tabular-nums;
 }
 
-/* Timeline & Legend Card inside Drawer */
+/* Timeline & Adaptive Legend Dock inside Unified Sheet */
 .wx-timeline-dock {
     position: relative;
     width: 100%;
-    border-radius: var(--radius-card);
-    padding: 10px 14px;
+    padding: 7px 14px 10px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
 }
 
 .wx-timeline-row {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 6px;
 }
 
 .wx-play-btn {
-    width: 34px;
-    height: 34px;
+    width: 32px;
+    height: 32px;
     border-radius: 50%;
     border: none;
     background: var(--accent);
@@ -656,21 +747,83 @@ body.mode-map .app-shell-container {
     transform: scale(0.92);
 }
 
+.wx-step-btn,
+.wx-speed-btn {
+    height: 28px;
+    min-width: 26px;
+    padding: 0 5px;
+    border-radius: 8px;
+    border: 0.5px solid var(--border);
+    background: var(--fill-quaternary);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 0.14s ease, transform 0.12s ease;
+}
+
+.wx-speed-btn {
+    font-size: 11px;
+    min-width: 32px;
+}
+
+.wx-step-btn:active,
+.wx-speed-btn:active {
+    transform: scale(0.92);
+}
+
 .wx-time-label {
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
-    min-width: 118px;
+    min-width: 104px;
+    text-align: right;
 }
 
 .wx-range-wrap {
+    position: relative;
     flex: 1;
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 2px;
     min-width: 0;
+}
+
+/* 36px generous touch hit-area around crisp 6px track */
+.wx-slider-hit {
+    height: 32px;
+    display: flex;
+    align-items: center;
+    touch-action: none;
+}
+
+.wx-slider-bubble {
+    position: absolute;
+    bottom: calc(100% + 4px);
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--text);
+    color: var(--bg);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 8px;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.14s ease;
+    box-shadow: var(--shadow-md);
+    z-index: 40;
+}
+
+.wx-slider-bubble.visible {
+    opacity: 1;
 }
 
 .wx-slider {
@@ -682,27 +835,33 @@ body.mode-map .app-shell-container {
     background: var(--fill-secondary);
     outline: none;
     cursor: pointer;
+    margin: 0;
 }
 
 .wx-slider::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
-    width: 18px;
-    height: 18px;
+    width: 20px;
+    height: 20px;
     border-radius: 50%;
     background: var(--accent);
-    border: 2px solid #fff;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+    border: 2.5px solid #fff;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
     cursor: pointer;
+    transition: transform 0.14s var(--ease-spring);
+}
+
+.wx-slider:active::-webkit-slider-thumb {
+    transform: scale(1.22);
 }
 
 .wx-slider::-moz-range-thumb {
-    width: 18px;
-    height: 18px;
+    width: 20px;
+    height: 20px;
     border-radius: 50%;
     background: var(--accent);
-    border: 2px solid #fff;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+    border: 2.5px solid #fff;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
     cursor: pointer;
 }
 
@@ -715,10 +874,15 @@ body.mode-map .app-shell-container {
     font-variant-numeric: tabular-nums;
 }
 
+.wx-ticks span.is-peak {
+    color: var(--purple);
+    font-weight: 800;
+}
+
 .wx-legend-row {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
 }
 
 .wx-legend-name {
@@ -726,11 +890,37 @@ body.mode-map .app-shell-container {
     font-weight: 700;
     color: var(--text-sec);
     white-space: nowrap;
-    min-width: 78px;
+    min-width: 72px;
+}
+
+.wx-legend-track-wrap {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    padding-top: 6px;
+}
+
+.wx-legend-pointer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 0;
+    height: 0;
+    border-left: 4px solid transparent;
+    border-right: 4px solid transparent;
+    border-top: 5px solid var(--text);
+    transform: translateX(-50%);
+    opacity: 0;
+    transition: left 0.2s var(--ease-spring), opacity 0.18s ease;
+    pointer-events: none;
+}
+
+.wx-legend-pointer.visible {
+    opacity: 1;
 }
 
 .wx-legend-steps {
-    flex: 1;
+    width: 100%;
     display: flex;
     align-items: stretch;
     min-width: 0;
@@ -740,14 +930,14 @@ body.mode-map .app-shell-container {
     flex: 1;
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
+    align-items: center;
     min-width: 0;
 }
 
 .wx-legend-swatch {
     width: 100%;
-    height: 10px;
-    border-right: 0.5px solid rgba(0, 0, 0, 0.25);
+    height: 9px;
+    border-right: 0.5px solid rgba(0, 0, 0, 0.22);
     border-top: 0.5px solid rgba(0, 0, 0, 0.2);
     border-bottom: 0.5px solid rgba(0, 0, 0, 0.2);
 }
@@ -767,7 +957,6 @@ body.mode-map .app-shell-container {
     line-height: 1.25;
     color: var(--text-sec);
     margin-top: 2px;
-    transform: translateX(-35%);
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
 }
@@ -802,7 +991,7 @@ body.mode-map .app-shell-container {
 .wx-forecast-toolbar {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
     flex-wrap: wrap;
 }
 
@@ -813,23 +1002,65 @@ body.mode-map .app-shell-container {
     padding: 2px 0;
     scrollbar-width: none;
     flex: 1;
-    min-width: 200px;
+    min-width: 160px;
 }
 
 .wx-city-strip::-webkit-scrollbar {
     display: none;
 }
 
+/* Keep AQI & radiation compact 2-column grid on mobile too */
+#aqi-detail-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+}
+
 .wx-chart-box {
     width: 100%;
-    height: 236px;
+    height: 244px;
     position: relative;
+    touch-action: pan-y;
+    user-select: none;
 }
 
 #hourly-chart-canvas {
     width: 100%;
     height: 100%;
     display: block;
+    cursor: crosshair;
+}
+
+.wx-chart-tooltip {
+    position: absolute;
+    top: 8px;
+    left: 10px;
+    padding: 8px 11px;
+    border-radius: 12px;
+    font-size: 11px;
+    line-height: 1.45;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(-2px);
+    transition: opacity 0.12s ease;
+    z-index: 15;
+    min-width: 156px;
+    max-width: 230px;
+}
+
+.wx-chart-tooltip.visible {
+    opacity: 1;
+    transform: translateY(0);
+}
+
+.wx-storm-banner {
+    padding: 12px 16px !important;
+    border-left: 3.5px solid var(--purple);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
 }
 
 .wx-daily-list {
@@ -839,7 +1070,7 @@ body.mode-map .app-shell-container {
 
 .wx-daily-row {
     display: grid;
-    grid-template-columns: 92px 86px 72px 1fr 44px 44px 72px;
+    grid-template-columns: 92px 86px 72px 44px 1fr 44px 72px;
     align-items: center;
     gap: 8px;
     padding: 11px 4px;
@@ -1013,13 +1244,105 @@ body.mode-map .app-shell-container {
     background: var(--card-sec);
 }
 
+.sub-wx-table th:first-child,
+.sub-wx-table td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 3;
+    background: var(--card);
+    box-shadow: 2px 0 6px -2px rgba(0, 0, 0, 0.08);
+}
+
+.sub-wx-table thead th:first-child {
+    z-index: 6;
+    background: var(--card-sec);
+}
+
 .sub-wx-table tr.day-divider-row td {
+    position: static;
+    box-shadow: none;
     background: var(--fill-quaternary);
     font-size: 11px;
     font-weight: 700;
     color: var(--accent);
     padding: 7px 14px;
     letter-spacing: 0.01em;
+}
+
+/* Mobile-friendly Compact Card Stream for Subscriptions */
+.sub-head-actions {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.sub-card-list {
+    padding: 10px 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 68vh;
+    overflow-y: auto;
+}
+
+.sub-card-day-hdr {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--accent);
+    padding: 6px 4px 2px;
+}
+
+.sub-slot-card {
+    border: 0.5px solid var(--border-subtle);
+    background: var(--card-sec);
+    border-radius: 12px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.sub-slot-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.sub-slot-metrics {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    font-size: 11px;
+    color: var(--text-sec);
+    font-variant-numeric: tabular-nums;
+}
+
+/* Settings Threshold Grid (Readable Labels + Mobile Friendly) */
+.wx-threshold-grid {
+    display: grid;
+    gap: 8px;
+}
+.wx-threshold-grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wx-threshold-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.wx-threshold-grid.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.wx-threshold-grid.cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+
+.wx-th-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.wx-th-field > span {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-sec);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .sub-cell-main {
@@ -1036,6 +1359,10 @@ body.mode-map .app-shell-container {
 .sub-summary-card.selected {
     border-color: var(--accent);
     box-shadow: 0 0 0 2px var(--accent-bg), var(--shadow-sm);
+}
+
+#sub-summary-grid > .sub-summary-card:only-child {
+    grid-column: 1 / -1;
 }
 
 /* 15-Day Severe Weather Tracker Panel */
@@ -1419,8 +1746,530 @@ body.mode-map .app-shell-container {
     font-variant-numeric: tabular-nums;
 }
 
+/* ==================== PAGE 4: REDESIGNED PUSH CENTER ==================== */
+.push-hero-card {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    margin-bottom: 16px;
+}
+
+.push-hero-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.push-hero-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.push-hero-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.push-hero-title {
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+}
+
+.push-hero-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.push-master-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px 4px 12px;
+    border-radius: 99px;
+    background: var(--card-sec);
+    border: 1px solid var(--border);
+    cursor: pointer;
+}
+
+.push-master-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-main);
+}
+
+.push-tabs-bar {
+    display: flex;
+    align-items: center;
+    padding-top: 10px;
+    border-top: 0.5px solid var(--border-subtle);
+}
+
+.push-tabs-bar .segmented-control {
+    width: 100%;
+    max-width: 420px;
+}
+
+.push-tab-panel {
+    display: none;
+}
+
+.push-tab-panel.active {
+    display: block;
+}
+
+.push-group-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 18px 4px 10px;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-main);
+}
+
+.push-group-head:first-child {
+    margin-top: 4px;
+}
+
+.push-group-hint {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-sec);
+}
+
+.push-module-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.push-module-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.push-module-card:hover {
+    border-color: var(--accent);
+}
+
+.push-mod-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.push-mod-info {
+    flex: 1;
+    min-width: 0;
+}
+
+.push-mod-title {
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.25;
+    color: var(--text-main);
+}
+
+.push-mod-channel {
+    font-size: 11px;
+    color: var(--text-sec);
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.push-mod-desc {
+    font-size: 12px;
+    line-height: 1.48;
+    color: var(--text-sec);
+    flex: 1;
+}
+
+.push-mod-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 0.5px solid var(--border-subtle);
+}
+
+.push-mod-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-sec);
+    background: var(--fill-tertiary);
+}
+
+.push-mod-badge.danger { color: var(--danger); background: rgba(255, 59, 48, 0.12); }
+.push-mod-badge.warning { color: var(--warning); background: rgba(255, 149, 0, 0.12); }
+.push-mod-badge.indigo { color: var(--indigo); background: rgba(88, 86, 214, 0.12); }
+.push-mod-badge.teal { color: var(--teal); background: rgba(48, 176, 199, 0.14); }
+.push-mod-badge.purple { color: var(--purple); background: rgba(175, 82, 222, 0.12); }
+
+.push-inline-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--text-sec);
+    cursor: pointer;
+    user-select: none;
+}
+
+.push-inline-check input {
+    accent-color: var(--accent);
+    width: 14px;
+    height: 14px;
+    margin: 0;
+}
+
+.push-try-btn,
+.push-cfg-btn {
+    height: 28px;
+    padding: 0 11px;
+    font-size: 12px;
+    font-weight: 600;
+    border-radius: 99px;
+    flex-shrink: 0;
+}
+
+.push-mod-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.push-module-card.expanded {
+    border-color: var(--accent);
+}
+
+.push-module-card.expanded .push-cfg-btn {
+    background: var(--accent);
+    color: #fff;
+    border-color: transparent;
+}
+
+.push-mod-drawer {
+    display: none;
+    flex-direction: column;
+    margin-top: 2px;
+    padding: 6px 10px;
+    border-radius: 12px;
+    background: var(--card-sec);
+    border: 0.5px solid var(--border);
+}
+
+.push-module-card.expanded .push-mod-drawer {
+    display: flex;
+}
+
+.push-kv-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 0;
+    border-bottom: 0.5px solid var(--border-subtle);
+    font-size: 12px;
+    color: var(--text-main);
+    cursor: pointer;
+}
+
+.push-kv-row:last-child {
+    border-bottom: none;
+}
+
+.push-kv-row > span:first-child {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.push-mini-input {
+    width: 74px !important;
+    flex: 0 0 74px;
+    height: 28px !important;
+    padding: 0 8px !important;
+    font-size: 12px !important;
+    font-weight: 600;
+    text-align: right;
+    border-radius: 8px !important;
+    box-sizing: border-box;
+    -webkit-appearance: none;
+    appearance: none;
+}
+
+.push-time-input {
+    width: 92px !important;
+    flex: 0 0 92px;
+    height: 28px !important;
+    padding: 0 6px !important;
+    font-size: 12px !important;
+    font-weight: 600;
+    text-align: center;
+    border-radius: 8px !important;
+    box-sizing: border-box;
+    -webkit-appearance: none;
+    appearance: none;
+}
+
+.push-select {
+    width: auto !important;
+    min-width: 118px;
+    max-width: 148px;
+    height: 28px !important;
+    padding: 0 22px 0 8px !important;
+    font-size: 12px !important;
+    font-weight: 600;
+    border-radius: 8px !important;
+    box-sizing: border-box;
+}
+
+.switch.switch-sm {
+    transform: scale(0.84);
+    transform-origin: right center;
+}
+
+/* 全局推送时间段紧凑卡 + 每模块自定义时间区间 */
+.push-global-win-card {
+    padding: 12px 14px;
+    margin-bottom: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.push-gwin-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.push-gwin-title {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.push-gwin-body {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding-top: 8px;
+    border-top: 0.5px solid var(--border-subtle);
+    transition: opacity 0.16s ease;
+}
+
+.push-gwin-body.is-off {
+    opacity: 0.52;
+}
+
+.push-time-range {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+
+.push-time-sep {
+    font-size: 11px;
+    color: var(--text-sec);
+}
+
+.push-mod-custom-win {
+    display: none;
+}
+
+.push-mod-custom-win.visible {
+    display: flex;
+}
+
+.push-rules-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.push-rules-grid .card {
+    margin-bottom: 0;
+}
+
+#p-push .card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    gap: 8px;
+}
+
+#p-push .card-header .card-title {
+    min-width: 0;
+}
+
+#p-push .card-header .tag {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.wx-th-field {
+    min-width: 0;
+}
+
+.wx-th-field .form-control {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    height: 32px;
+    padding: 0 9px;
+    font-size: 13px;
+    border-radius: 8px;
+    -webkit-appearance: none;
+    appearance: none;
+}
+
+/* 推送中心「阈值与定时」改为 Apple Settings 风格：左标签 + 右紧凑短输入框，大幅压缩垂直占用 */
+.push-rules-grid .card {
+    padding: 12px 14px;
+}
+
+.push-rules-grid .card-header {
+    margin-bottom: 8px;
+}
+
+.push-rules-grid .wx-threshold-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 16px;
+}
+
+.push-rules-grid .wx-th-field {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 0;
+    border-bottom: 0.5px solid var(--border-subtle);
+}
+
+.push-rules-grid .wx-th-field > span {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-main);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.push-rules-grid .wx-th-field .form-control {
+    width: 76px;
+    flex: 0 0 76px;
+    height: 30px;
+    padding: 0 8px;
+    font-size: 13px;
+    font-weight: 600;
+    text-align: right;
+    border-radius: 8px;
+}
+
+.push-rules-grid .wx-th-field input[type="time"].form-control {
+    width: 96px;
+    flex: 0 0 96px;
+    text-align: center;
+    padding: 0 6px;
+}
+
+.push-channel-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 12px;
+}
+
+.push-hero-repo-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    align-self: flex-start;
+    max-width: 100%;
+    margin-top: 2px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--accent, #007aff);
+    background: rgba(0, 122, 255, 0.08);
+    text-decoration: none;
+    transition: background-color 0.16s ease, opacity 0.16s ease;
+}
+
+.push-hero-repo-link:hover {
+    background: rgba(0, 122, 255, 0.15);
+}
+
+.push-hero-repo-svg {
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+}
+
+.push-hero-repo-url {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.push-hero-repo-arrow {
+    flex-shrink: 0;
+    font-size: 11px;
+    opacity: 0.8;
+}
+
 /* Responsive Adjustments */
 @media (max-width: 900px) {
+    .push-module-grid,
+    .push-rules-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .push-rules-grid .wx-threshold-grid {
+        grid-template-columns: 1fr;
+        gap: 0;
+    }
+
+    .push-rules-grid .wx-th-field:last-child {
+        border-bottom: none;
+    }
+
     .glow-twin-grid,
     .glow-detail-grid {
         grid-template-columns: 1fr;
@@ -1431,12 +2280,97 @@ body.mode-map .app-shell-container {
     }
 
     .wx-daily-row {
-        grid-template-columns: 76px 70px 58px 1fr 36px 36px;
+        grid-template-columns: 74px 68px 54px 36px minmax(64px, 1fr) 36px;
         gap: 6px;
     }
 
     .wx-daily-wind {
         display: none;
+    }
+
+    .wx-threshold-grid.cols-4,
+    .wx-threshold-grid.cols-5 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 768px) {
+    .app-shell-container .sticky-toolbar {
+        top: env(safe-area-inset-top, 0px);
+        padding: 10px 12px;
+        gap: 8px;
+    }
+
+    .app-shell-container .sticky-toolbar::before {
+        content: "";
+        position: absolute;
+        left: -16px;
+        right: -16px;
+        top: calc(-1 * max(16px, env(safe-area-inset-top, 16px)));
+        height: calc(max(16px, env(safe-area-inset-top, 16px)) + 16px);
+        background: var(--bg);
+        z-index: -1;
+        pointer-events: none;
+    }
+
+    .wx-forecast-toolbar {
+        gap: 8px;
+    }
+
+    .wx-search-wrap.wx-search-full {
+        flex: 1 0 100%;
+        max-width: none;
+        width: 100%;
+    }
+
+    .wx-city-strip,
+    .wx-sub-pills {
+        min-width: 0;
+        flex: 1;
+    }
+
+    .sub-head-actions {
+        width: 100%;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+        padding-bottom: 2px;
+    }
+
+    .sub-head-actions::-webkit-scrollbar {
+        display: none;
+    }
+
+    .sub-head-actions .pill-btn {
+        flex-shrink: 0;
+        white-space: nowrap;
+        height: 30px;
+        padding: 0 11px;
+        font-size: 12px;
+    }
+
+    .sub-card-list {
+        max-height: none;
+        overflow: visible;
+    }
+
+    .bottom-spacer {
+        height: calc(108px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+}
+
+@media (max-width: 640px) {
+    .wx-layer-toggles {
+        display: none;
+    }
+    .wx-layer-more-btn {
+        display: inline-flex;
+    }
+    .wx-gfs-chip .mono {
+        max-width: 78px;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 }
 
@@ -1447,9 +2381,39 @@ body.mode-map .app-shell-container {
     .wx-ticks {
         display: none;
     }
-    .wx-locate-fab {
-        right: 12px;
-        bottom: calc(90px + env(safe-area-inset-bottom, 0px));
+    .wx-step-btn,
+    .wx-speed-btn {
+        height: 26px;
+        min-width: 24px;
+    }
+    .wx-time-label {
+        min-width: auto;
+        font-size: 10px;
+    }
+    .wx-legend-name {
+        min-width: 56px;
+        font-size: 10px;
+    }
+    .wx-daily-row {
+        grid-template-columns: 108px 34px minmax(72px, 1fr) 34px;
+        gap: 6px;
+        padding: 10px 2px;
+    }
+    .wx-daily-cond-col,
+    .wx-daily-badge-col {
+        display: none;
+    }
+    .wx-daily-date-sub {
+        display: flex !important;
+    }
+    .wx-threshold-grid.cols-3 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    #aqi-detail-grid .wx-mini-cell {
+        padding: 10px !important;
+    }
+    #aqi-detail-grid .wx-mini-v {
+        font-size: 17px !important;
     }
     .maplibregl-ctrl-bottom-right {
         display: none !important;
